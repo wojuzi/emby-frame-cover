@@ -11,6 +11,10 @@
     <!-- DiscUtils.*.dll 要输出到 bin，部署时和插件一起拷过去 -->
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
+    <!-- 不生成 pdb，也不把本机源码路径写进 dll（发布包要脱敏） -->
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <PathMap>$(MSBuildProjectDirectory)=/src</PathMap>
   </PropertyGroup>
 
   <!--
