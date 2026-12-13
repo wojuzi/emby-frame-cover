@@ -84,6 +84,7 @@
                             <option value="poster">竖版 2:3（从画面中间裁）</option>
                             <option value="backdrop">横版 16:9（从画面中间裁）</option>
                             <option value="square">方形 1:1（从画面中间裁）</option>
+                            <option value="rect">自定义区域（自己拖框选位置）</option>
                         </select>
                     </div>
                     <div class="selectContainer" style="min-width:200px;">
@@ -105,6 +106,22 @@
                 <p class="fieldDescription" style="margin:6px 0 0;">
                     保存位置：<b>Emby 元数据目录</b> 不碰媒体文件夹；<b>媒体目录</b> 会写进视频同目录的 poster.jpg / fanart.jpg / thumb.jpg；<b>自定义目录</b> 文件名带条目 id，多条不会互相覆盖。
                 </p>
+            </div>
+
+            <div class="verticalSection" id="fcCropWrap" style="display:none;">
+                <h3 class="sectionTitle">拖框选裁切区域</h3>
+                <p class="fieldDescription" style="margin-top:0;">
+                    先在「裁切」里选<b>自定义区域</b>并点「截取当前帧」拿到整幅画面，然后把绿框拖到想保留的位置，点「确认裁切」。
+                    框的比例跟着「写入为」走：主图 2:3，背景图 / 缩略图 16:9；拖动时框外的画面会变暗，方便看边界。
+                </p>
+                <div id="fcCropStage" style="position:relative;display:inline-block;max-width:100%;background:#000;border-radius:6px;overflow:hidden;line-height:0;">
+                    <img id="fcCropSrc" style="display:block;max-width:100%;height:auto;" alt="待裁切画面" />
+                    <div id="fcCropBox" style="position:absolute;left:0;top:0;width:100px;height:100px;border:2px solid #4caf50;box-shadow:0 0 0 9999px rgba(0,0,0,.45);background:rgba(76,175,80,.06);cursor:move;box-sizing:border-box;touch-action:none;"></div>
+                </div>
+                <div style="display:flex;gap:12px;align-items:center;margin-top:10px;flex-wrap:wrap;">
+                    <button is="emby-button" id="fcCropApply" class="raised button-submit"><span>确认裁切</span></button>
+                    <span id="fcCropInfo" class="fieldDescription"></span>
+                </div>
             </div>
 
             <div class="verticalSection" id="fcCandWrap" style="display:none;">

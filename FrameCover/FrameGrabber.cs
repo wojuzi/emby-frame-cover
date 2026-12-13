@@ -244,7 +244,8 @@ namespace FrameCover
         // 裁切预设：从横向画面里居中截出一块，强行凑成目标比例
         // 注意 ffmpeg 滤镜语法里逗号是分隔符，表达式内的逗号必须写成 \,
         // trunc(.../2)*2 是为了保证宽高都是偶数，yuvj420p 遇到奇数尺寸会报错
-        private static string CropFilter(string crop)
+        // rect：由页面拖框得到的归一化矩形（0~1，相对整幅画面）
+        public static string CropFilter(string crop, double rectX, double rectY, double rectW, double rectH)
         {
             switch ((crop ?? "").Trim().ToLowerInvariant())
             {
@@ -257,12 +258,34 @@ namespace FrameCover
                 case "square":
                 case "1:1":
                     return "crop=w=trunc(min(iw\\,ih)/2)*2:h=trunc(min(ih\\,iw)/2)*2:x=(iw-ow)/2:y=(ih-oh)/2";
+                case "rect":
+                    return RectFilter(rectX, rectY, rectW, rectH);
                 default:
                     return null;
             }
         }
 
-        private static string BuildArgs(string input, double seconds, int width, int quality, bool inputSeek, bool http, string outPath, string crop)
+        private static string RectFilter(double rx, double ry, double rw, double rh)
+        {
+            // 归一化矩形夹到画面内，避免 ffmpeg 因为越界直接报错
+            var x = Math.Max(0, Math.Min(1, rx));
+            var y = Math.Max(0, Math.Min(1, ry));
+            var w = Math.Max(0, Math.Min(1, rw));
+            var h = Math.Max(0, Math.Min(1, rh));
+            if (w <= 0.005 || h <= 0.005) return null;
+            if (x + w > 1) w = 1 - x;
+            if (y + h > 1) h = 1 - y;
+            if (w <= 0 || h <= 0) return null;
+
+            return string.Format(CultureInfo.InvariantCulture,
+                "crop=w=trunc(iw*{0}/2)*2:h=trunc(ih*{1}/2)*2:x=min(iw*{2}\\,iw-ow):y=min(ih*{3}\\,ih-oh)",
+                w.ToString("0.#####", CultureInfo.InvariantCulture),
+                h.ToString("0.#####", CultureInfo.InvariantCulture),
+                x.ToString("0.#####", CultureInfo.InvariantCulture),
+                y.ToString("0.#####", CultureInfo.InvariantCulture));
+        }
+
+        private static string BuildArgs(string input, double seconds, int width, int quality, bool inputSeek, bool http, string outPath, string cropFilter)
         {
             var sb = new StringBuilder(512);
             sb.Append("-hide_banner -nostdin -loglevel error ");
@@ -274,7 +297,6 @@ namespace FrameCover
             sb.Append("-map 0:V:0 -frames:v 1 -an -sn -dn ");
 
             var chain = new List<string>();
-            var cropFilter = CropFilter(crop);
             if (!string.IsNullOrEmpty(cropFilter)) chain.Add(cropFilter);
             if (width > 0) chain.Add("scale=" + width + ":-2:flags=lanczos");
             if (chain.Count > 0) sb.Append("-vf \"").Append(string.Join(",", chain)).Append("\" ");
@@ -296,9 +318,9 @@ namespace FrameCover
         }
 
         // 抽一帧，返回 JPEG 字节；失败返回 null，log 里给出每一步的真实报错
-        // crop：null/"" 保持原画，"poster"(2:3) / "backdrop"(16:9) / "square"(1:1) 居中裁切
+        // cropFilter：可直接传 CropFilter(...) 的结果；null/空 = 保留整幅画面
         public byte[] Capture(SourceInfo src, double seconds, int width, int quality, int timeoutSec,
-            string proxyUrl, string crop, out string log)
+            string proxyUrl, string cropFilter, out string log)
         {
             log = "";
             if (src == null || string.IsNullOrEmpty(src.Input)) { log = "未能解析出视频地址"; return null; }
@@ -342,7 +364,7 @@ namespace FrameCover
                 bool http = at.Value[1];
 
                 var outPath = Path.Combine(Path.GetTempPath(), "framecover_" + Guid.NewGuid().ToString("N") + ".jpg");
-                var args = BuildArgs(input, seconds, width, quality, inputSeek, http, outPath, crop);
+                var args = BuildArgs(input, seconds, width, quality, inputSeek, http, outPath, cropFilter);
                 var rr = Run(_ffmpeg, args, Math.Max(15, timeoutSec) * 1000, CancellationToken.None);
 
                 byte[] bytes = null;

@@ -46,7 +46,11 @@ namespace FrameCover
         public double Seconds { get; set; }
         public int Width { get; set; }
         public int Quality { get; set; }
-        public string Crop { get; set; }        // null=原画 / poster(2:3) / backdrop(16:9) / square(1:1)
+        public string Crop { get; set; }        // null=原画 / poster(2:3) / backdrop(16:9) / square(1:1) / rect(手动框选)
+        public double RectX { get; set; }       // Crop=rect 时的归一化矩形（0~1）
+        public double RectY { get; set; }
+        public double RectW { get; set; }
+        public double RectH { get; set; }
     }
 
     [Route("/FrameCover/Apply", "POST")]
@@ -58,6 +62,10 @@ namespace FrameCover
         public int Quality { get; set; }
         public string ImageType { get; set; }
         public string Crop { get; set; }
+        public double RectX { get; set; }
+        public double RectY { get; set; }
+        public double RectW { get; set; }
+        public double RectH { get; set; }
         public string SaveMode { get; set; }     // metadata / media / custom
         public string SaveDir { get; set; }      // SaveMode=custom 时的目录
     }
@@ -354,7 +362,8 @@ namespace FrameCover
             try
             {
                 string log;
-                var bytes = Grabber().Capture(src, request.Seconds, width, quality, cfg.TimeoutSeconds, ProxyUrl(item), request.Crop, out log);
+                var cropFilter = FrameGrabber.CropFilter(request.Crop, request.RectX, request.RectY, request.RectW, request.RectH);
+                var bytes = Grabber().Capture(src, request.Seconds, width, quality, cfg.TimeoutSeconds, ProxyUrl(item), cropFilter, out log);
                 if (bytes == null || bytes.Length == 0)
                 {
                     _logger.Error("[FrameCover] 抽帧失败 " + item.Name + ": " + log);
@@ -411,7 +420,8 @@ namespace FrameCover
             string log;
             try
             {
-                jpeg = Grabber().Capture(src, request.Seconds, width, quality, cfg.TimeoutSeconds, ProxyUrl(item), request.Crop, out log);
+                var cropFilter = FrameGrabber.CropFilter(request.Crop, request.RectX, request.RectY, request.RectW, request.RectH);
+                jpeg = Grabber().Capture(src, request.Seconds, width, quality, cfg.TimeoutSeconds, ProxyUrl(item), cropFilter, out log);
             }
             catch (Exception ex)
             {

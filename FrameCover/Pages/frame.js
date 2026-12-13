@@ -306,34 +306,186 @@ define([], function () {
             highlightSlot();
         }
 
-        function capturePayload(sec) {
+        function baseCapturePayload(sec) {
             return {
                 ItemId: parseInt(current.id, 10),
                 Seconds: sec,
                 Width: parseInt($('fcWidth').value, 10) || 0,
-                Quality: 0,
-                Crop: $('fcCrop').value || ''
+                Quality: 0
             };
+        }
+
+        function withRect(p) {
+            if (!activeRect) return p;
+            p.Crop = 'rect';
+            p.RectX = activeRect.x; p.RectY = activeRect.y;
+            p.RectW = activeRect.w; p.RectH = activeRect.h;
+            return p;
+        }
+
+        // 截取当前帧 / 应用 共用：自定义区域模式且已确认过框，就带上矩形
+        function capturePayload(sec) {
+            var p = baseCapturePayload(sec);
+            var mode = $('fcCrop').value || '';
+            if (mode === 'rect') return withRect(p);
+            p.Crop = mode;
+            return p;
+        }
+
+        // ---------------- 手动框选裁切 ----------------
+
+        var cropSrcB64 = null;   // 整幅画面（用于拖框）
+        var rectNorm = null;     // 当前框的归一化矩形
+        var activeRect = null;   // 已确认的裁切矩形，应用时带上
+
+        function ratioForType() {
+            return $('fcType').value === 'Primary' ? 2 / 3 : 16 / 9;
+        }
+
+        function openCropEditor(b64) {
+            cropSrcB64 = b64;
+            rectNorm = null;
+            activeRect = null;
+            var wrap = $('fcCropWrap');
+            if (!wrap) return;
+            wrap.style.display = '';
+            var img = $('fcCropSrc');
+            var box = $('fcCropBox');
+            box.removeAttribute('data-x'); box.removeAttribute('data-y');
+            img.onload = function () { layoutCropBox(); };
+            img.src = 'data:image/jpeg;base64,' + b64;
+            if (img.complete) layoutCropBox();
+        }
+
+        function layoutCropBox() {
+            var img = $('fcCropSrc'), box = $('fcCropBox');
+            if (!img || !box) return;
+            var w = img.clientWidth, h = img.clientHeight;
+            if (!w || !h) return;
+            var r = ratioForType();
+            var bw = Math.min(w, h * r), bh = bw / r;
+            var left = parseFloat(box.dataset.x);
+            var top = parseFloat(box.dataset.y);
+            if (!isFinite(left)) left = (w - bw) / 2;
+            if (!isFinite(top)) top = (h - bh) / 2;
+            left = Math.max(0, Math.min(w - bw, left));
+            top = Math.max(0, Math.min(h - bh, top));
+            box.style.width = bw + 'px';
+            box.style.height = bh + 'px';
+            box.style.left = left + 'px';
+            box.style.top = top + 'px';
+            updateCropInfo();
+        }
+
+        function updateCropInfo() {
+            var img = $('fcCropSrc'), box = $('fcCropBox');
+            var w = img.clientWidth || 1, h = img.clientHeight || 1;
+            var l = parseFloat(box.style.left) || 0, t = parseFloat(box.style.top) || 0;
+            var bw = box.offsetWidth, bh = box.offsetHeight;
+            rectNorm = { x: l / w, y: t / h, w: bw / w, h: bh / h };
+            box.dataset.x = l; box.dataset.y = t;
+            var info = $('fcCropInfo');
+            if (info) {
+                info.textContent = '保留：左 ' + (rectNorm.x * 100).toFixed(1) + '%、上 ' + (rectNorm.y * 100).toFixed(1) +
+                    '%，占画面 ' + (rectNorm.w * 100).toFixed(1) + '% × ' + (rectNorm.h * 100).toFixed(1) + '%';
+            }
+        }
+
+        function bindCropDrag() {
+            var box = $('fcCropBox');
+            if (!box) return;
+            var dragging = false, sx = 0, sy = 0, ox = 0, oy = 0;
+
+            box.addEventListener('pointerdown', function (e) {
+                dragging = true;
+                sx = e.clientX; sy = e.clientY;
+                ox = parseFloat(box.style.left) || 0;
+                oy = parseFloat(box.style.top) || 0;
+                try { box.setPointerCapture(e.pointerId); } catch (err) { }
+                e.preventDefault();
+            });
+
+            box.addEventListener('pointermove', function (e) {
+                if (!dragging) return;
+                var img = $('fcCropSrc');
+                var w = img.clientWidth, h = img.clientHeight;
+                var bw = box.offsetWidth, bh = box.offsetHeight;
+                var nl = Math.max(0, Math.min(w - bw, ox + (e.clientX - sx)));
+                var nt = Math.max(0, Math.min(h - bh, oy + (e.clientY - sy)));
+                box.style.left = nl + 'px';
+                box.style.top = nt + 'px';
+                updateCropInfo();
+                e.preventDefault();
+            });
+
+            function stop(e) {
+                if (!dragging) return;
+                dragging = false;
+                try { box.releasePointerCapture(e.pointerId); } catch (err) { }
+            }
+            box.addEventListener('pointerup', stop);
+            box.addEventListener('pointercancel', stop);
+        }
+
+        function doCropConfirm() {
+            if (!current || !current.id) { status('先选视频', true); return; }
+            if (!rectNorm) { status('先拖一下绿框', true); return; }
+            var sec = lastSeconds >= 0 ? lastSeconds : currentSeconds();
+            var p = baseCapturePayload(sec);
+            p.Crop = 'rect';
+            p.RectX = rectNorm.x; p.RectY = rectNorm.y; p.RectW = rectNorm.w; p.RectH = rectNorm.h;
+
+            $('fcCropApply').disabled = true;
+            status('按框裁切中…');
+            ApiClient.ajax({
+                type: 'POST',
+                url: ApiClient.getUrl('FrameCover/Capture'),
+                data: JSON.stringify(p),
+                contentType: 'application/json',
+                dataType: 'json'
+            }).then(function (r) {
+                $('fcCropApply').disabled = false;
+                if (!r || !r.success) { status((r && r.message) || '裁切失败', true); return; }
+                activeRect = { x: p.RectX, y: p.RectY, w: p.RectW, h: p.RectH };
+                showPreview(r.image);
+                $('fcApply').disabled = false;
+                status('已按框裁切（' + r.width + '×' + r.height + '，' + Math.round(r.bytes / 1024) + 'KB）');
+            }).catch(function (e) {
+                $('fcCropApply').disabled = false;
+                status('裁切请求失败：' + e, true);
+            });
         }
 
         function doCapture() {
             if (!current || !current.id) { status('先在列表里选一个视频', true); return; }
             var sec = currentSeconds();
+            var mode = $('fcCrop').value || '';
             status('服务端抽帧中…（网络源可能要几秒）');
             $('fcCapture').disabled = true; $('fcCandidates').disabled = true; $('fcApply').disabled = true;
+
+            // 自定义区域模式先拿整幅画面，交给后面的拖框步骤
+            var payload = baseCapturePayload(sec);
+            if (mode === 'rect') { activeRect = null; payload.Crop = ''; }
+            else payload.Crop = mode;
 
             ApiClient.ajax({
                 type: 'POST',
                 url: ApiClient.getUrl('FrameCover/Capture'),
-                data: JSON.stringify(capturePayload(sec)),
+                data: JSON.stringify(payload),
                 contentType: 'application/json',
                 dataType: 'json'
             }).then(function (r) {
                 $('fcCapture').disabled = false;
                 if (!current || duration > 0) $('fcCandidates').disabled = duration <= 0;
                 if (!r || !r.success) { status((r && r.message) || '抽帧失败', true); return; }
-                showPreview(r.image);
                 lastSeconds = sec;
+                if (mode === 'rect') {
+                    openCropEditor(r.image);
+                    status('已取到 ' + fmt(sec) + ' 的整幅画面（' + r.width + '×' + r.height + '），拖动绿框选位置后点「确认裁切」');
+                    return;
+                }
+                $('fcCropWrap').style.display = 'none';
+                showPreview(r.image);
                 $('fcApply').disabled = false;
                 status('已截取 ' + fmt(sec) + ' 的画面（' + r.width + '×' + r.height + '，' + Math.round(r.bytes / 1024) + 'KB，' + r.kindText + '）');
             }).catch(function (e) {
@@ -403,15 +555,17 @@ define([], function () {
                     return;
                 }
                 status('正在抽候选帧 ' + (i + 1) + '/' + times.length + '…');
+                var candPayload = {
+                    ItemId: parseInt(current.id, 10),
+                    Seconds: times[i],
+                    Width: 480,
+                    Quality: 4,
+                    Crop: ($('fcCrop').value === 'rect') ? '' : ($('fcCrop').value || '')
+                };
                 ApiClient.ajax({
                     type: 'POST',
                     url: ApiClient.getUrl('FrameCover/Capture'),
-                    data: JSON.stringify({
-                        ItemId: parseInt(current.id, 10),
-                        Seconds: times[i],
-                        Width: 480,
-                        Quality: 4
-                    }),
+                    data: JSON.stringify(candPayload),
                     contentType: 'application/json',
                     dataType: 'json'
                 }).then(function (r) {
@@ -435,10 +589,18 @@ define([], function () {
                 card.appendChild(img);
                 card.addEventListener('click', function () {
                     seekTo(sec);
-                    showPreview(r.image);
                     lastSeconds = sec;
-                    $('fcApply').disabled = false;
                     highlightCandidate(card);
+                    if ($('fcCrop').value === 'rect') {
+                        // 自定义区域模式：候选帧只用来挑时间点，选中后再拖框
+                        activeRect = null;
+                        $('fcApply').disabled = true;
+                        openCropEditor(r.image);
+                        status('已选中 ' + fmt(sec) + '，拖动绿框选位置后点「确认裁切」');
+                        return;
+                    }
+                    showPreview(r.image);
+                    $('fcApply').disabled = false;
                     status('已选中 ' + fmt(sec) + ' 的画面；点「应用为封面」会按原画重新抽这一帧写入');
                 });
             } else {
@@ -581,13 +743,32 @@ define([], function () {
                 + '没关系：手动填秒数或拖进度条，点「截取当前帧」由服务器抽帧，不走浏览器。';
         });
 
-        $('fcType').addEventListener('change', highlightSlot);
+        $('fcType').addEventListener('change', function () {
+            highlightSlot();
+            // 框的比例跟着写入类型走，改了就重新排框，之前确认过的裁切作废
+            if ($('fcCrop').value === 'rect' && $('fcCropWrap').style.display !== 'none' && cropSrcB64) {
+                activeRect = null;
+                $('fcApply').disabled = true;
+                layoutCropBox();
+                status('写入位置变了，框的比例也跟着变，请重新拖框并确认裁切');
+            }
+        });
         $('fcSave').addEventListener('change', function () {
             $('fcSaveDirWrap').style.display = this.value === 'custom' ? '' : 'none';
         });
         $('fcCrop').addEventListener('change', function () {
-            if (lastSeconds >= 0) status('裁切方式变了，重新点一次「截取当前帧」看新效果');
+            var wrap = $('fcCropWrap');
+            if (this.value === 'rect') {
+                if (cropSrcB64) { wrap.style.display = ''; layoutCropBox(); }
+                if (lastSeconds >= 0) status('点「截取当前帧」拿整幅画面，再拖框选位置');
+            } else {
+                wrap.style.display = 'none';
+                activeRect = null;
+                if (lastSeconds >= 0) status('裁切方式变了，重新点一次「截取当前帧」看新效果');
+            }
         });
+        bindCropDrag();
+        $('fcCropApply').addEventListener('click', doCropConfirm);
         $('fcCapture').addEventListener('click', doCapture);
         $('fcCandidates').addEventListener('click', doCandidates);
         $('fcApply').addEventListener('click', doApply);
