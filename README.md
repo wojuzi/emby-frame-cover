@@ -17,10 +17,32 @@ Emby 插件。在 Emby 控制台里挑一部片子，拖进度条到想要的画
 ## 环境要求
 
 - Emby Server 4.9 / 4.10（开发环境 4.10.3.0，Linux 容器）
-- .NET 8 SDK（编译用）
 - 服务端 ffmpeg（Emby 自带即可）
 
-## 编译
+## 安装（普通用户只看这一节）
+
+**不用编译，不用装 .NET SDK。** 去 [Releases](../../releases) 下载最新的 `FrameCover_x.x.x.x.zip`，解压到 Emby 的插件目录，重启 Emby 就行。里面已经是编译好的 DLL：
+
+Emby 的插件目录（Linux 容器一般是 `/config/plugins`，Windows 是 `%AppData%\Emby-Server\programdata\plugins`）：
+
+```
+plugins/
+├─ FrameCover.dll
+├─ FrameCover.deps.json
+└─ FrameCoverDeps/
+   ├─ DiscUtils.Core.dll
+   ├─ DiscUtils.Streams.dll
+   ├─ DiscUtils.Udf.dll
+   └─ DiscUtils.Iso9660.dll
+```
+
+**DiscUtils 那几个必须放子目录**。直接摊在 `plugins` 根下，Emby 会把它们当成插件逐个反射扫描，启动日志刷一堆 `Could not load file or assembly 'DiscUtils.Streams'`。
+
+放好后重启 Emby，控制台 → 插件 里会出现「帧截封面」。
+
+## 自己编译（改了代码才需要）
+
+仓库里只有源码，DLL 在 Release 附件里，所以想把代码改一改自己用才需要这一步。
 
 先准备 Emby 的服务端程序集 `MediaBrowser.Common.dll`、`MediaBrowser.Controller.dll`、`MediaBrowser.Model.dll`（从 Emby 安装目录的 `system` 文件夹取），然后指定路径编译：
 
@@ -33,25 +55,7 @@ dotnet build .\FrameCover\FrameCover.csproj -c Release
 dotnet build .\FrameCover\FrameCover.csproj -c Release -p:EmbyRefPath=D:\emby\system
 ```
 
-产物在 `FrameCover\bin\Release\net8.0\`。
-
-## 部署
-
-Emby 的插件目录（Linux 容器一般是 `/config/plugins`，Windows 是 `%AppData%\Emby-Server\programdata\plugins`）：
-
-```
-plugins/
-├─ FrameCover.dll
-└─ FrameCoverDeps/
-   ├─ DiscUtils.Core.dll
-   ├─ DiscUtils.Streams.dll
-   ├─ DiscUtils.Udf.dll
-   └─ DiscUtils.Iso9660.dll
-```
-
-**DiscUtils 那几个必须放子目录**。直接摊在 `plugins` 根下，Emby 会把它们当成插件逐个反射扫描，启动日志刷一堆 `Could not load file or assembly 'DiscUtils.Streams'`。
-
-放好后重启 Emby，控制台 → 插件 里会出现「帧截封面」。
+产物在 `FrameCover\bin\Release\net8.0\`，按上面「安装」一节的目录结构把 `FrameCover.dll` 和 `DiscUtils.*.dll` 拷进插件目录。
 
 ## 换台服务器部署
 
