@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>FrameCover</AssemblyName>
+    <RootNamespace>FrameCover</RootNamespace>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <Version>1.2.1.0</Version>
+    <!-- DiscUtils.*.dll 要输出到 bin，部署时和插件一起拷过去 -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <!--
+    Emby 服务端程序集（MediaBrowser.*.dll，不随插件分发）。三种指定方式，优先级从高到低：
+      1. 命令行  dotnet build -p:EmbyRefPath=D:\emby\system
+      2. 环境变量 EMBY_REFS = D:\emby\system
+      3. 默认    仓库上一级目录下的 emby-refs
+  -->
+  <PropertyGroup>
+    <EmbyRefPath Condition="'$(EmbyRefPath)' == ''">$(EMBY_REFS)</EmbyRefPath>
+    <EmbyRefPath Condition="'$(EmbyRefPath)' == ''">$(MSBuildThisFileDirectory)..\..\emby-refs</EmbyRefPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="DiscUtils.Udf" Version="0.16.13" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Pages\frame.html" />
+    <EmbeddedResource Include="Pages\frame.js" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="MediaBrowser.Common">
+      <HintPath>$(EmbyRefPath)\MediaBrowser.Common.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="MediaBrowser.Controller">
+      <HintPath>$(EmbyRefPath)\MediaBrowser.Controller.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="MediaBrowser.Model">
+      <HintPath>$(EmbyRefPath)\MediaBrowser.Model.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,24 @@
+# 构建产物
+bin/
+obj/
+*.dll
+*.pdb
+*.deps.json
+!FrameCover/Pages/**/*.dll
+
+# Emby 服务端程序集（不随仓库分发）
+emby-refs/
+
+# 本地打包产物（走 Release 附件）
+dist/
+
+# IDE / 本机
+.vs/
+.idea/
+*.user
+*.suo
+*.cache
+
+# 系统
+Thumbs.db
+.DS_Store

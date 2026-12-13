@@ -1,0 +1,120 @@
+# Emby 帧截封面（FrameCover）
+
+Emby 插件。在 Emby 控制台里挑一部片子，拖进度条到想要的画面，截一帧直接当封面——不用再为了换个封面去截图、裁切、传文件。
+
+支持主图 / 背景图 / 缩略图三种写入位置，支持 `.strm`条目，也支持 **ISO 蓝光原盘**（插件自己解析 UDF，把正片 m2ts 桥接给 ffmpeg，云端 ISO 不用整盘下载）。
+
+## 功能
+
+- **手动挑帧**：片内拖动 / -10s / +1s / 精确秒数，预览满意再写
+- **自动 6 张候选帧**：分别在片子的不同区段取点，不满意可无限「换一批」
+- **三种写入类型**：主图（poster）/ 背景图（fanart）/ 缩略图（thumb），可手动选
+- **默认不碰媒体目录**：图片写进 Emby 元数据目录，媒体文件夹里的 `poster.jpg`、`fanart.jpg` 一个字节都不动（想覆盖可在配置里打开 `SaveToMediaFolders`）
+- **`.strm` / 网络直链**：插件自己读 strm 内容，直连抽帧失败自动改走 Emby 代理，不依赖浏览器能不能解码
+- **ISO 蓝光原盘**：解析 UDF → 找 `BDMV/STREAM` 主 m2ts → 本地 HTTP 桥接 → ffmpeg 定位抽帧。实测 20GB 云端原盘，首次 5–7 秒出图
+- **只看无封面**：列表可按「没有封面 / 封面文件已丢失」筛，专用来批量补图
+
+## 环境要求
+
+- Emby Server 4.9 / 4.10（开发环境 4.10.3.0，Linux 容器）
+- .NET 8 SDK（编译用）
+- 服务端 ffmpeg（Emby 自带即可）
+
+## 编译
+
+先准备 Emby 的服务端程序集 `MediaBrowser.Common.dll`、`MediaBrowser.Controller.dll`、`MediaBrowser.Model.dll`（从 Emby 安装目录的 `system` 文件夹取），然后指定路径编译：
+
+```powershell
+# 方式一：环境变量
+$env:EMBY_REFS = "D:\emby\system"
+dotnet build .\FrameCover\FrameCover.csproj -c Release
+
+# 方式二：直接传参
+dotnet build .\FrameCover\FrameCover.csproj -c Release -p:EmbyRefPath=D:\emby\system
+```
+
+产物在 `FrameCover\bin\Release\net8.0\`。
+
+## 部署
+
+Emby 的插件目录（Linux 容器一般是 `/config/plugins`，Windows 是 `%AppData%\Emby-Server\programdata\plugins`）：
+
+```
+plugins/
+├─ FrameCover.dll
+└─ FrameCoverDeps/
+   ├─ DiscUtils.Core.dll
+   ├─ DiscUtils.Streams.dll
+   ├─ DiscUtils.Udf.dll
+   └─ DiscUtils.Iso9660.dll
+```
+
+**DiscUtils 那几个必须放子目录**。直接摊在 `plugins` 根下，Emby 会把它们当成插件逐个反射扫描，启动日志刷一堆 `Could not load file or assembly 'DiscUtils.Streams'`。
+
+放好后重启 Emby，控制台 → 插件 里会出现「帧截封面」。
+
+## 换台服务器部署
+
+插件里没有写死任何本机路径，插件目录、元数据目录、程序数据目录全部来自 Emby 自己的 `IApplicationPaths` / `IItemRepository`，缓存输出走系统临时目录，所以整包拷到另一台机器就能用。逐条对应一下：
+
+| 依赖项 | 怎么来的 | 换机器要不要改 |
+|---|---|---|
+| 插件自身路径 | `Assembly.Location` 同级找 `FrameCoverDeps` | 不用，跟着 plugins 目录走 |
+| Emby 元数据目录 | `item.GetInternalMetadataPath()` | 不用 |
+| ffmpeg / ffprobe | 先读 Emby 的 ffmpeg 配置，再按 `plugins/../ffmpeg`、`programdata/ffmpeg`、`system/bin`、`/usr/bin`、`/usr/local/bin`、`/opt/emby-server/bin`、`C:\Program Files\Emby-Server\system` 依次兜底 | 不用 |
+| 抽帧临时文件 | `Path.GetTempPath()` | 不用 |
+| ISO 桥接 | `TcpListener(IPAddress.Loopback, 0)` 随机端口，只监听本机 | 不用，不会撞端口 |
+| 前端页面 | 全部走 Emby 的 `ApiClient.getUrl` 相对地址 | 不用，不写死 IP 和端口 |
+| 数据库 | 不直接读写 Emby 数据库，只走公共 API | 不用 |
+
+需要人看一眼的只有两处，都在插件配置里：
+
+1. **`EmbyBaseUrl`** 默认 `http://127.0.0.1:8096`。容器里 Emby 内部 HTTP 端口默认就是 8096，外部端口映射不影响这个值；只有你改过 Emby 自身的内部监听端口才要跟着改。它只用于「strm 直连失败时改走 Emby 代理」这一条兜底路径。
+2. **`EmbyApiKey`** 默认空。同一台机器上的 API Key 换服务器后无效，这时候重新生成一个填进去即可。不填也不影响普通文件和 ISO 的抽帧。
+
+**迁到新机器的最小步骤**：拷 `FrameCover.dll` + `FrameCoverDeps/` → 重启 Emby → 打开插件页点一次「检测 ffmpeg」看路径是否正常 → 随便挑一部非 strm 的片子截一帧验证。全程不需要改配置。
+
+## 配置
+
+控制台 → 插件 → 帧截封面：
+
+| 配置项 | 默认 | 说明 |
+|---|---|---|
+| DefaultWidth | 0 | 输出宽度，0 = 原画 |
+| JpegQuality | 2 | ffmpeg `-q:v`，1 最好 31 最差 |
+| DefaultImageType | Primary | 默认写入类型 |
+| SaveToMediaFolders | false | 是否覆盖媒体目录里的图 |
+| TimeoutSeconds | 120 | 单次抽帧超时 |
+| EmbyApiKey | 空 | 直连失败时走 Emby 代理要用的 API Key |
+| EmbyBaseUrl | http://127.0.0.1:8096 | 容器内访问自己的地址 |
+
+## 工作原理
+
+1. 条目 → 解析出真实视频地址（`.strm` 读文件内容，普通条目取 `Path`）
+2. 服务端 ffmpeg 抽帧，`-ss` 先输入定位、失败再输出定位，`-map 0:V:0` 避开内嵌封面图
+3. 图片写进 `{Emby 元数据目录}/poster.jpg|fanart.jpg|thumb.jpg`，再登记到条目并落库
+4. 写库后回读校验：Emby 后台跑元数据刷新时可能用旧副本盖掉登记，没保住会自动重试
+
+ISO 的情况额外三步：HTTP Range 按需读镜像 → DiscUtils 解析 UDF 找到 `BDMV/STREAM` 里体积最大的 `.m2ts` → 在 `127.0.0.1` 起一个支持 Range 的小服务给 ffmpeg 播。解析结果缓存 10 分钟，期间换时间点抽帧不用重新解析。
+
+## 已知限制
+
+- ISO 只能取正片主 m2ts，花絮抽不到；DVD 结构（VIDEO_TS）和数据盘 ISO 不支持
+- HDR 片源抽出来的帧偏灰（没做色调映射，HDR→SDR 很吃 CPU）
+- 浏览器直连 https 源可能被证书/跨域挡住，只影响页面里的预览播放器，不影响截图
+- 远程大文件定位到非关键帧时偶尔要十几秒
+
+## 常见问题
+
+**点了「应用为封面」没变化？**
+先 Ctrl+F5 刷插件页，再点「刷新列表」（列表有 5 分钟缓存）。如果日志里有 `图片写库后被覆盖` 说明撞上了元数据刷新，插件会自动重试；连续失败就把日志发出来。
+
+**ISO 抽帧报「没有 BDMV 目录」？**
+这个 ISO 是 DVD 或数据盘，不是蓝光原盘结构，抽不了。
+
+**列表里有条目显示「封面文件丢了」？**
+Emby 库里登记了图片路径但磁盘上没有（多半是路径变过或刮削失败）。用本插件在那一条上截一帧应用即可，或者在 Emby 里删掉失效的图片登记。
+
+## License
+
+MIT

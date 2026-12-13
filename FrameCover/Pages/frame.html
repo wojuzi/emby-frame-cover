@@ -1,0 +1,103 @@
+<div is="emby-scroller" class="view flex flex-direction-column scrollFrameY" data-horizontal="false" data-controller="__plugin/FrameCoverController">
+    <div class="scrollSlider flex-grow padded-top-page">
+        <div class="padded-left padded-right padded-bottom-page" style="max-width:1180px;margin:0 auto;">
+            <h2 class="sectionTitle">帧截封面</h2>
+            <p class="fieldDescription">
+                在视频里拖到想要的画面 → 截取当前帧 → 预览 → 应用为封面。
+                支持本地文件与 <b>.strm</b>：插件会自己读 strm 里的地址，直连抽帧失败时自动改走 Emby 代理，
+                <b>所以播放器打不开也不影响截图</b>。
+            </p>
+
+            <div class="verticalSection">
+                <h3 class="sectionTitle">1. 选视频</h3>
+                <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;">
+                    <div class="selectContainer" style="min-width:260px;">
+                        <select is="emby-select" id="fcLibrary" label="媒体库"></select>
+                    </div>
+                    <div class="inputContainer" style="flex:1;min-width:220px;">
+                        <input is="emby-input" id="fcSearch" type="text" label="搜索片名（空格分隔多个词）" />
+                    </div>
+                    <label style="display:flex;align-items:center;gap:6px;font-size:14px;padding-bottom:12px;white-space:nowrap;">
+                        <input type="checkbox" id="fcOnlyStrm" /> 只看 STRM
+                    </label>
+                    <label style="display:flex;align-items:center;gap:6px;font-size:14px;padding-bottom:12px;white-space:nowrap;">
+                        <input type="checkbox" id="fcNoImage" /> 只看无封面
+                    </label>
+                    <button is="emby-button" id="fcReload" class="raised" style="margin-bottom:10px;"><span>刷新列表</span></button>
+                </div>
+
+                <div style="display:flex;gap:10px;align-items:center;margin:4px 0 8px;">
+                    <button is="emby-button" id="fcPrev" class="raised" disabled><span>上一页</span></button>
+                    <button is="emby-button" id="fcNext" class="raised" disabled><span>下一页</span></button>
+                    <span id="fcCount" class="fieldDescription"></span>
+                </div>
+
+                <div id="fcList" style="max-height:380px;overflow:auto;border:1px solid rgba(255,255,255,.08);border-radius:8px;">
+                    <div class="fieldDescription" style="padding:14px;">加载中…</div>
+                </div>
+            </div>
+
+            <div class="verticalSection">
+                <h3 class="sectionTitle" id="fcTitle">2. 定画面</h3>
+                <p class="fieldDescription" id="fcSource">未选择视频</p>
+
+                <div style="background:#000;border-radius:8px;overflow:hidden;">
+                    <video id="fcVideo" controls preload="metadata" style="width:100%;max-height:460px;display:block;background:#000;"></video>
+                </div>
+                <div class="fieldDescription" id="fcVideoHint" style="color:#ffb74d;min-height:18px;"></div>
+
+                <div style="display:flex;gap:12px;align-items:center;margin-top:10px;flex-wrap:wrap;">
+                    <input type="range" id="fcSeek" min="0" max="100" step="0.5" value="0" style="flex:1;min-width:240px;" />
+                    <span id="fcTime" style="font-variant-numeric:tabular-nums;min-width:150px;font-size:14px;">00:00:00 / --:--:--</span>
+                </div>
+
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;">
+                    <button is="emby-button" class="raised fc-nudge" data-d="-10"><span>-10s</span></button>
+                    <button is="emby-button" class="raised fc-nudge" data-d="-5"><span>-5s</span></button>
+                    <button is="emby-button" class="raised fc-nudge" data-d="-1"><span>-1s</span></button>
+                    <button is="emby-button" class="raised fc-nudge" data-d="-0.2"><span>-0.2s</span></button>
+                    <button is="emby-button" class="raised fc-nudge" data-d="0.2"><span>+0.2s</span></button>
+                    <button is="emby-button" class="raised fc-nudge" data-d="1"><span>+1s</span></button>
+                    <button is="emby-button" class="raised fc-nudge" data-d="5"><span>+5s</span></button>
+                    <button is="emby-button" class="raised fc-nudge" data-d="10"><span>+10s</span></button>
+                    <div class="inputContainer" style="width:170px;">
+                        <input is="emby-input" id="fcSeconds" type="number" min="0" step="0.1" label="精确秒数" />
+                    </div>
+                    <label style="display:flex;align-items:center;gap:6px;font-size:14px;">
+                        <input type="checkbox" id="fcDirect" /> 直连原始地址播放
+                    </label>
+                </div>
+
+                <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:12px;">
+                    <div class="selectContainer" style="min-width:190px;">
+                        <select is="emby-select" id="fcType" label="写入为">
+                            <option value="Primary">主图（海报）</option>
+                            <option value="Backdrop">背景图</option>
+                            <option value="Thumb">缩略图</option>
+                        </select>
+                    </div>
+                    <div class="inputContainer" style="width:180px;">
+                        <input is="emby-input" id="fcWidth" type="number" min="0" step="10" label="输出宽度（0=原画）" />
+                    </div>
+                    <button is="emby-button" id="fcCapture" class="raised button-submit" disabled><span>截取当前帧</span></button>
+                    <button is="emby-button" id="fcCandidates" class="raised" disabled><span>自动出 6 张候选</span></button>
+                </div>
+            </div>
+
+            <div class="verticalSection" id="fcCandWrap" style="display:none;">
+                <h3 class="sectionTitle">候选帧 <span class="fieldDescription" style="font-weight:normal;">每批 6 张随机时间点，点一张即跳到该时间；不满意可无限「换一批」</span></h3>
+                <div id="fcCandGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;"></div>
+            </div>
+
+            <div class="verticalSection">
+                <h3 class="sectionTitle">3. 预览并应用</h3>
+                <div id="fcPreviewWrap" style="background:#000;border-radius:8px;overflow:hidden;max-width:980px;">
+                    <div id="fcPlaceholder" style="padding:56px 20px;text-align:center;color:#888;">截一帧后在这里预览</div>
+                    <img id="fcPreview" style="display:none;width:100%;" alt="预览" />
+                </div>
+                <div id="fcStatus" class="fieldDescription" style="min-height:22px;"></div>
+                <button is="emby-button" id="fcApply" class="raised button-accent" disabled><span>应用为封面</span></button>
+            </div>
+        </div>
+    </div>
+</div>
