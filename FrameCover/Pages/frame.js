@@ -5,7 +5,6 @@ define([], function () {
         var $ = function (id) { return view.querySelector('#' + id); };
 
         var libs = [];
-        var allLibs = false;         // true = 全库模式（不按媒体库过滤）
         var start = 0, limit = 60, total = 0;
         var current = null;          // 当前选中条目信息（/Info 返回的 data）
         var duration = 0;
@@ -51,15 +50,22 @@ define([], function () {
             });
         }
 
+        function currentFilter() {
+            var sel = $('fcFilter');
+            return sel ? (sel.value || 'all') : 'all';
+        }
+
         function loadItems(reset) {
             if (reset) start = 0;
+            var f = currentFilter();
             var params = {
-                LibraryId: allLibs ? 0 : (parseInt($('fcLibrary').value, 10) || 0),
+                LibraryId: parseInt($('fcLibrary').value, 10) || 0,
                 Search: $('fcSearch').value || '',
                 StartIndex: start,
                 Limit: limit,
-                OnlyStrm: $('fcOnlyStrm').checked,
-                OnlyNoImage: $('fcNoImage').checked
+                OnlyStrm: f === 'strm',
+                OnlyNoImage: f === 'noimage',
+                OnlyBroken: f === 'broken'
             };
             $('fcList').innerHTML = '<div class="fieldDescription" style="padding:14px;">加载中…</div>';
             return ApiClient.getJSON(ApiClient.getUrl('FrameCover/Items', params)).then(function (r) {
@@ -82,9 +88,12 @@ define([], function () {
             rows = {};
             rowEls = {};
             if (!data.length) {
-                box.innerHTML = allLibs
-                    ? '<div class="fieldDescription" style="padding:14px;">全库都没有缺封面的视频了（或搜索词把结果过滤空了）。</div>'
-                    : '<div class="fieldDescription" style="padding:14px;">没有条目。换个库、清掉搜索词，或取消“只看 STRM”。</div>';
+                var f = currentFilter();
+                var tip = f === 'noimage' ? '这个库里所有视频都有封面了。'
+                    : f === 'broken' ? '这个库里没有封面文件丢失的条目。'
+                    : f === 'strm' ? '这个库里没有 STRM 条目。'
+                    : '没有条目。换个库、清掉搜索词，或换一个筛选条件。';
+                box.innerHTML = '<div class="fieldDescription" style="padding:14px;">' + tip + '</div>';
             }
             data.forEach(function (it) {
                 var row = document.createElement('div');
@@ -148,7 +157,7 @@ define([], function () {
 
             $('fcPrev').disabled = start <= 0;
             $('fcNext').disabled = start + limit >= total;
-            $('fcCount').textContent = (allLibs ? '全库 ' : '') + '共 ' + total + ' 条，当前显示第 ' + (total ? (start + 1) : 0) + '–' + Math.min(start + limit, total) + ' 条';
+            $('fcCount').textContent = '共 ' + total + ' 条，当前显示第 ' + (total ? (start + 1) : 0) + '–' + Math.min(start + limit, total) + ' 条';
             if (current) highlight(current.id);
         }
 
@@ -489,16 +498,8 @@ define([], function () {
 
         // ---------------- 事件绑定 ----------------
 
-        $('fcLibrary').addEventListener('change', function () { allLibs = false; loadItems(true); });
-        $('fcOnlyStrm').addEventListener('change', function () { loadItems(true); });
-        $('fcNoImage').addEventListener('change', function () { loadItems(true); });
-        // 一键扫全库：不选库，直接列出所有媒体库里没有主图的视频
-        $('fcScanNoImage').addEventListener('click', function () {
-            allLibs = true;
-            $('fcNoImage').checked = true;
-            $('fcOnlyStrm').checked = false;
-            loadItems(true);
-        });
+        $('fcLibrary').addEventListener('change', function () { loadItems(true); });
+        $('fcFilter').addEventListener('change', function () { loadItems(true); });
         $('fcReload').addEventListener('click', function () { loadItems(true); });
         $('fcPrev').addEventListener('click', function () { if (start > 0) { start = Math.max(0, start - limit); loadItems(false); } });
         $('fcNext').addEventListener('click', function () { if (start + limit < total) { start += limit; loadItems(false); } });

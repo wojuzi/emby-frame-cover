@@ -14,21 +14,19 @@
                     <div class="selectContainer" style="min-width:260px;">
                         <select is="emby-select" id="fcLibrary" label="媒体库"></select>
                     </div>
+                    <div class="selectContainer" style="min-width:200px;">
+                        <select is="emby-select" id="fcFilter" label="筛选">
+                            <option value="all">全部视频</option>
+                            <option value="noimage">只看没封面的</option>
+                            <option value="broken">只看封面文件丢了的</option>
+                            <option value="strm">只看 STRM</option>
+                        </select>
+                    </div>
                     <div class="inputContainer" style="flex:1;min-width:220px;">
                         <input is="emby-input" id="fcSearch" type="text" label="搜索片名（空格分隔多个词）" />
                     </div>
-                    <label style="display:flex;align-items:center;gap:6px;font-size:14px;padding-bottom:12px;white-space:nowrap;">
-                        <input type="checkbox" id="fcOnlyStrm" /> 只看 STRM
-                    </label>
-                    <label style="display:flex;align-items:center;gap:6px;font-size:14px;padding-bottom:12px;white-space:nowrap;">
-                        <input type="checkbox" id="fcNoImage" /> 只看无封面
-                    </label>
-                    <button is="emby-button" id="fcScanNoImage" class="raised" style="margin-bottom:10px;"><span>扫全库无封面</span></button>
                     <button is="emby-button" id="fcReload" class="raised" style="margin-bottom:10px;"><span>刷新列表</span></button>
                 </div>
-                <p class="fieldDescription" id="fcScopeHint" style="margin:0 0 6px;">
-                    点「扫全库无封面」不用选媒体库，直接把所有媒体库里没有主图的视频列出来；全库模式按数据库登记判断，要逐条确认封面文件是否真丢了，请选中具体媒体库再勾「只看无封面」。
-                </p>
 
                 <div style="display:flex;gap:10px;align-items:center;margin:4px 0 8px;">
                     <button is="emby-button" id="fcPrev" class="raised" disabled><span>上一页</span></button>

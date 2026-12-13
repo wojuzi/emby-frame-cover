@@ -29,6 +29,7 @@ namespace FrameCover
         public int Limit { get; set; }
         public bool OnlyStrm { get; set; }
         public bool OnlyNoImage { get; set; }
+        public bool OnlyBroken { get; set; }
     }
 
     [Route("/FrameCover/Info", "GET")]
@@ -190,9 +191,6 @@ namespace FrameCover
                 return entry.All;
 
             var all = new List<ItemDto>();
-            // 单库模式逐条校验封面文件是否真在磁盘上；全库模式只按数据库登记判断，
-            // 否则上万个条目挨个摸网络盘会把请求拖死
-            var deepVerify = libraryId > 0;
             try
             {
                 var q = new InternalItemsQuery
@@ -209,9 +207,7 @@ namespace FrameCover
                 {
                     if (it == null) continue;
                     var path = it.Path ?? "";
-                    var state = deepVerify
-                        ? ImageStateOf(it)
-                        : (it.HasImage(ImageType.Primary, 0) ? "ok" : "missing");
+                    var state = ImageStateOf(it);
                     all.Add(new ItemDto
                     {
                         Id = it.InternalId,
@@ -234,13 +230,15 @@ namespace FrameCover
 
         public object Get(GetFrameItems request)
         {
-            // LibraryId <= 0 = 全库扫描，不按媒体库过滤
-            var libId = request.LibraryId > 0 ? request.LibraryId : 0;
-            var all = LoadItems(libId);
+            if (request.LibraryId <= 0)
+                return new { success = false, message = "先选一个媒体库", total = 0, start = 0, data = new object[0] };
+
+            var all = LoadItems(request.LibraryId);
             IEnumerable<ItemDto> seq = all;
             if (request.OnlyStrm) seq = seq.Where(x => x.IsStrm);
-            // 只看无封面：没有登记的，加上登记了但文件已经不在的（DB 里挂空的那种）
-            if (request.OnlyNoImage) seq = seq.Where(x => x.ImageState != "ok");
+            // broken = 库里登记了封面但文件已经不在了（脏数据），比 OnlyNoImage 更窄
+            if (request.OnlyBroken) seq = seq.Where(x => x.ImageState == "broken");
+            else if (request.OnlyNoImage) seq = seq.Where(x => x.ImageState != "ok");
 
             var search = (request.Search ?? "").Trim();
             if (search.Length > 0)
