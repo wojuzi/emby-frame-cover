@@ -270,18 +270,40 @@ define([], function () {
 
         // ---------------- 截图 ----------------
 
-        function clearPreview() {
-            var img = $('fcPreview');
-            img.style.display = 'none';
-            img.src = '';
-            $('fcPlaceholder').style.display = '';
+        function slotEls() {
+            return Array.prototype.slice.call(view.querySelectorAll('.fc-slot'));
         }
 
+        function highlightSlot() {
+            var t = $('fcType').value;
+            slotEls().forEach(function (s) {
+                var frame = s.querySelector('.fc-slot-frame');
+                if (!frame) return;
+                frame.style.borderColor = s.getAttribute('data-type') === t ? '#4caf50' : 'transparent';
+            });
+        }
+
+        function clearPreview() {
+            slotEls().forEach(function (s) {
+                var img = s.querySelector('img');
+                if (img) { img.style.display = 'none'; img.removeAttribute('src'); }
+            });
+            var ph = $('fcPlaceholder');
+            if (ph) ph.style.display = '';
+        }
+
+        // 一次把三种位置的落地效果都画出来，各自按真实比例裁切显示
         function showPreview(base64) {
-            var img = $('fcPreview');
-            img.src = 'data:image/jpeg;base64,' + base64;
-            img.style.display = 'block';
-            $('fcPlaceholder').style.display = 'none';
+            var src = 'data:image/jpeg;base64,' + base64;
+            slotEls().forEach(function (s) {
+                var img = s.querySelector('img');
+                if (!img) return;
+                img.src = src;
+                img.style.display = 'block';
+            });
+            var ph = $('fcPlaceholder');
+            if (ph) ph.style.display = 'none';
+            highlightSlot();
         }
 
         function capturePayload(sec) {
@@ -289,7 +311,8 @@ define([], function () {
                 ItemId: parseInt(current.id, 10),
                 Seconds: sec,
                 Width: parseInt($('fcWidth').value, 10) || 0,
-                Quality: 0
+                Quality: 0,
+                Crop: $('fcCrop').value || ''
             };
         }
 
@@ -438,6 +461,8 @@ define([], function () {
             if (!current || lastSeconds < 0) { status('先截一帧', true); return; }
             var payload = capturePayload(lastSeconds);
             payload.ImageType = $('fcType').value;
+            payload.SaveMode = $('fcSave').value || 'metadata';
+            payload.SaveDir = ($('fcSaveDir').value || '').trim();
             status('抽帧并写入中…');
             $('fcApply').disabled = true; $('fcCapture').disabled = true;
 
@@ -556,6 +581,13 @@ define([], function () {
                 + '没关系：手动填秒数或拖进度条，点「截取当前帧」由服务器抽帧，不走浏览器。';
         });
 
+        $('fcType').addEventListener('change', highlightSlot);
+        $('fcSave').addEventListener('change', function () {
+            $('fcSaveDirWrap').style.display = this.value === 'custom' ? '' : 'none';
+        });
+        $('fcCrop').addEventListener('change', function () {
+            if (lastSeconds >= 0) status('裁切方式变了，重新点一次「截取当前帧」看新效果');
+        });
         $('fcCapture').addEventListener('click', doCapture);
         $('fcCandidates').addEventListener('click', doCandidates);
         $('fcApply').addEventListener('click', doApply);

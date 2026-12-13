@@ -9,7 +9,9 @@ Emby 插件。在 Emby 控制台里挑一部片子，拖进度条到想要的画
 - **手动挑帧**：片内拖动 / -10s / +1s / 精确秒数，预览满意再写
 - **自动 6 张候选帧**：分别在片子的不同区段取点，不满意可无限「换一批」
 - **三种写入类型**：主图（poster）/ 背景图（fanart）/ 缩略图（thumb），可手动选
-- **默认不碰媒体目录**：图片写进 Emby 元数据目录，媒体文件夹里的 `poster.jpg`、`fanart.jpg` 一个字节都不动（想覆盖可在配置里打开 `SaveToMediaFolders`）
+- **裁切**：原图不裁，或者从画面中间强行裁成竖版 2:3 海报 / 横版 16:9 / 方形 1:1，横图也能直接出海报
+- **保存位置三选**：Emby 元数据目录（默认，不碰媒体文件夹）/ 视频所在媒体目录（写 `poster.jpg`、`fanart.jpg`、`thumb.jpg`）/ 自定义目录（文件名带条目 id，多条不撞名）
+- **统一预览**：同一帧同时给出 poster 2:3、fanart 16:9、thumb 16:9 三个位置的落地效果，确认没问题再写
 - **`.strm` / 网络直链**：插件自己读 strm 内容，直连抽帧失败自动改走 Emby 代理，不依赖浏览器能不能解码
 - **ISO 蓝光原盘**：解析 UDF → 找 `BDMV/STREAM` 主 m2ts → 本地 HTTP 桥接 → ffmpeg 定位抽帧。实测 20GB 云端原盘，首次 5–7 秒出图
 - **筛选选项**：选好媒体库后，筛选下拉里能直接切「只看没封面的 / 只看封面文件丢了的 / 只看 STRM」，配合搜索词用来批量补图
@@ -87,16 +89,21 @@ dotnet build .\FrameCover\FrameCover.csproj -c Release -p:EmbyRefPath=D:\emby\sy
 | DefaultWidth | 0 | 输出宽度，0 = 原画 |
 | JpegQuality | 2 | ffmpeg `-q:v`，1 最好 31 最差 |
 | DefaultImageType | Primary | 默认写入类型 |
-| SaveToMediaFolders | false | 是否覆盖媒体目录里的图 |
+| ImageSaveMode | metadata | 默认保存位置：metadata（Emby 元数据目录）/ media（视频所在媒体目录）/ custom（自定义目录） |
+| CustomImageDir | 空 | `custom` 模式用的目录，留空则该模式不可用 |
+| DefaultCrop | 空 | 默认裁切：空 = 原图 / poster = 2:3 / backdrop = 16:9 / square = 1:1 |
+| SaveToMediaFolders | false | 老开关，仅在 `ImageSaveMode` 为空时生效（兼容旧配置） |
 | TimeoutSeconds | 120 | 单次抽帧超时 |
 | EmbyApiKey | 空 | 直连失败时走 Emby 代理要用的 API Key |
 | EmbyBaseUrl | http://127.0.0.1:8096 | 容器内访问自己的地址 |
 
+界面上三个下拉（写入为 / 裁切 / 保存到）会覆盖这些默认值，配置主要给「不打开页面、直接调接口」的场景兜底。
+
 ## 工作原理
 
 1. 条目 → 解析出真实视频地址（`.strm` 读文件内容，普通条目取 `Path`）
-2. 服务端 ffmpeg 抽帧，`-ss` 先输入定位、失败再输出定位，`-map 0:V:0` 避开内嵌封面图
-3. 图片写进 `{Emby 元数据目录}/poster.jpg|fanart.jpg|thumb.jpg`，再登记到条目并落库
+2. 服务端 ffmpeg 抽帧，`-ss` 先输入定位、失败再输出定位，`-map 0:V:0` 避开内嵌封面图；需要竖版时在同一个滤镜链里先 `crop` 再 `scale`，只编码一次
+3. 图片按所选位置写盘（元数据目录 / 媒体目录 / 自定义目录），再登记到条目并落库
 4. 写库后回读校验：Emby 后台跑元数据刷新时可能用旧副本盖掉登记，没保住会自动重试
 
 ISO 的情况额外三步：HTTP Range 按需读镜像 → DiscUtils 解析 UDF 找到 `BDMV/STREAM` 里体积最大的 `.m2ts` → 在 `127.0.0.1` 起一个支持 Range 的小服务给 ffmpeg 播。解析结果缓存 10 分钟，期间换时间点抽帧不用重新解析。
@@ -104,6 +111,8 @@ ISO 的情况额外三步：HTTP Range 按需读镜像 → DiscUtils 解析 UDF 
 ## 已知限制
 
 - ISO 只能取正片主 m2ts，花絮抽不到；DVD 结构（VIDEO_TS）和数据盘 ISO 不支持
+- 裁切只做居中裁，不能自己框选区域（想精确构图就靠拖动时间点挑画面）
+- 裁切后画面会变窄，原本在画面边缘的人物可能被裁掉，所以留了统一预览先看效果
 - HDR 片源抽出来的帧偏灰（没做色调映射，HDR→SDR 很吃 CPU）
 - 浏览器直连 https 源可能被证书/跨域挡住，只影响页面里的预览播放器，不影响截图
 - 远程大文件定位到非关键帧时偶尔要十几秒

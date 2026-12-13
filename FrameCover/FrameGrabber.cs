@@ -241,7 +241,28 @@ namespace FrameCover
             return r;
         }
 
-        private static string BuildArgs(string input, double seconds, int width, int quality, bool inputSeek, bool http, string outPath)
+        // 裁切预设：从横向画面里居中截出一块，强行凑成目标比例
+        // 注意 ffmpeg 滤镜语法里逗号是分隔符，表达式内的逗号必须写成 \,
+        // trunc(.../2)*2 是为了保证宽高都是偶数，yuvj420p 遇到奇数尺寸会报错
+        private static string CropFilter(string crop)
+        {
+            switch ((crop ?? "").Trim().ToLowerInvariant())
+            {
+                case "poster":
+                case "2:3":
+                    return "crop=w=trunc(min(iw\\,ih*2/3)/2)*2:h=trunc(min(ih\\,iw*3/2)/2)*2:x=(iw-ow)/2:y=(ih-oh)/2";
+                case "backdrop":
+                case "16:9":
+                    return "crop=w=trunc(min(iw\\,ih*16/9)/2)*2:h=trunc(min(ih\\,iw*9/16)/2)*2:x=(iw-ow)/2:y=(ih-oh)/2";
+                case "square":
+                case "1:1":
+                    return "crop=w=trunc(min(iw\\,ih)/2)*2:h=trunc(min(ih\\,iw)/2)*2:x=(iw-ow)/2:y=(ih-oh)/2";
+                default:
+                    return null;
+            }
+        }
+
+        private static string BuildArgs(string input, double seconds, int width, int quality, bool inputSeek, bool http, string outPath, string crop)
         {
             var sb = new StringBuilder(512);
             sb.Append("-hide_banner -nostdin -loglevel error ");
@@ -251,7 +272,13 @@ namespace FrameCover
             if (!inputSeek) sb.AppendFormat(CultureInfo.InvariantCulture, "-ss {0:0.###} ", seconds);
             // 0:V:0 = 取第一条"真视频流"，避开 mkv/mp4 里内嵌的封面图（attached_pic）
             sb.Append("-map 0:V:0 -frames:v 1 -an -sn -dn ");
-            if (width > 0) sb.AppendFormat(CultureInfo.InvariantCulture, "-vf \"scale={0}:-2:flags=lanczos\" ", width);
+
+            var chain = new List<string>();
+            var cropFilter = CropFilter(crop);
+            if (!string.IsNullOrEmpty(cropFilter)) chain.Add(cropFilter);
+            if (width > 0) chain.Add("scale=" + width + ":-2:flags=lanczos");
+            if (chain.Count > 0) sb.Append("-vf \"").Append(string.Join(",", chain)).Append("\" ");
+
             sb.AppendFormat(CultureInfo.InvariantCulture, "-q:v {0} -pix_fmt yuvj420p -f image2 -y \"{1}\"", quality, outPath);
             return sb.ToString();
         }
@@ -269,8 +296,9 @@ namespace FrameCover
         }
 
         // 抽一帧，返回 JPEG 字节；失败返回 null，log 里给出每一步的真实报错
+        // crop：null/"" 保持原画，"poster"(2:3) / "backdrop"(16:9) / "square"(1:1) 居中裁切
         public byte[] Capture(SourceInfo src, double seconds, int width, int quality, int timeoutSec,
-            string proxyUrl, out string log)
+            string proxyUrl, string crop, out string log)
         {
             log = "";
             if (src == null || string.IsNullOrEmpty(src.Input)) { log = "未能解析出视频地址"; return null; }
@@ -314,7 +342,7 @@ namespace FrameCover
                 bool http = at.Value[1];
 
                 var outPath = Path.Combine(Path.GetTempPath(), "framecover_" + Guid.NewGuid().ToString("N") + ".jpg");
-                var args = BuildArgs(input, seconds, width, quality, inputSeek, http, outPath);
+                var args = BuildArgs(input, seconds, width, quality, inputSeek, http, outPath, crop);
                 var rr = Run(_ffmpeg, args, Math.Max(15, timeoutSec) * 1000, CancellationToken.None);
 
                 byte[] bytes = null;

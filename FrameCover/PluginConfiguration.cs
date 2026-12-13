@@ -14,8 +14,24 @@ namespace FrameCover
         public string DefaultImageType { get; set; } = "Primary";
 
         /// <summary>
+        /// 默认保存位置：
+        /// metadata = Emby 自己的元数据目录（默认，不动媒体文件夹）
+        /// media    = 视频文件所在的媒体目录（写 poster.jpg / fanart.jpg / thumb.jpg）
+        /// custom   = CustomImageDir 指定的目录
+        /// </summary>
+        public string ImageSaveMode { get; set; } = "metadata";
+
+        /// <summary>ImageSaveMode=custom 时用的目录。留空则自定义模式不可用。</summary>
+        public string CustomImageDir { get; set; } = "";
+
+        /// <summary>
+        /// 默认裁切：空 = 保持原画；poster = 居中裁 2:3 竖版；backdrop = 居中裁 16:9；square = 居中裁 1:1。
+        /// </summary>
+        public string DefaultCrop { get; set; } = "";
+
+        /// <summary>
         /// true = 交给 Emby 原生逻辑写进媒体文件夹（会覆盖同目录下的 poster.jpg / fanart.jpg）。
-        /// 默认 false = 只写 Emby 自己的元数据目录，媒体文件夹里的原图一点不动。
+        /// 老开关，仅在 ImageSaveMode 为空时生效，保留是为了兼容旧配置。
         /// </summary>
         public bool SaveToMediaFolders { get; set; } = false;
 

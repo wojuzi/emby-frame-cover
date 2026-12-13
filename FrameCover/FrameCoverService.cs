@@ -46,6 +46,7 @@ namespace FrameCover
         public double Seconds { get; set; }
         public int Width { get; set; }
         public int Quality { get; set; }
+        public string Crop { get; set; }        // null=原画 / poster(2:3) / backdrop(16:9) / square(1:1)
     }
 
     [Route("/FrameCover/Apply", "POST")]
@@ -56,6 +57,9 @@ namespace FrameCover
         public int Width { get; set; }
         public int Quality { get; set; }
         public string ImageType { get; set; }
+        public string Crop { get; set; }
+        public string SaveMode { get; set; }     // metadata / media / custom
+        public string SaveDir { get; set; }      // SaveMode=custom 时的目录
     }
 
     public class FrameCoverService : IService
@@ -350,7 +354,7 @@ namespace FrameCover
             try
             {
                 string log;
-                var bytes = Grabber().Capture(src, request.Seconds, width, quality, cfg.TimeoutSeconds, ProxyUrl(item), out log);
+                var bytes = Grabber().Capture(src, request.Seconds, width, quality, cfg.TimeoutSeconds, ProxyUrl(item), request.Crop, out log);
                 if (bytes == null || bytes.Length == 0)
                 {
                     _logger.Error("[FrameCover] 抽帧失败 " + item.Name + ": " + log);
@@ -407,7 +411,7 @@ namespace FrameCover
             string log;
             try
             {
-                jpeg = Grabber().Capture(src, request.Seconds, width, quality, cfg.TimeoutSeconds, ProxyUrl(item), out log);
+                jpeg = Grabber().Capture(src, request.Seconds, width, quality, cfg.TimeoutSeconds, ProxyUrl(item), request.Crop, out log);
             }
             catch (Exception ex)
             {
@@ -421,11 +425,11 @@ namespace FrameCover
                 return new { success = false, message = "抽帧失败：" + log, log };
             }
 
-            var savedPath = SaveImage(item, jpeg, type);
+            var savedPath = SaveImage(item, jpeg, type, request.SaveMode, request.SaveDir);
             if (string.IsNullOrEmpty(savedPath))
                 return new { success = false, message = "帧已截出，但写入图片失败（看看 Emby 日志 ImageSaver 相关报错）" };
 
-            // 补图下一个条目时列表不能还挂着上一条：直接失效列表缓存（单库和全库都清）
+            // 补图下一个条目时列表不能还挂着上一条：直接失效列表缓存
             try { Cache.Clear(); } catch { }
 
             int w = 0, h = 0;
@@ -438,7 +442,8 @@ namespace FrameCover
                 width = w,
                 height = h,
                 seconds = request.Seconds,
-                imageType = type.ToString()
+                imageType = type.ToString(),
+                saveMode = ResolveSaveMode(request.SaveMode)
             };
         }
 
@@ -462,66 +467,135 @@ namespace FrameCover
             }
         }
 
-        // 写进 {Emby 元数据目录}/metadata/library/xx/hash/poster.jpg，再把图片登记到条目上
-        private string SaveToMetadataFolder(BaseItem item, byte[] jpeg, ImageType type)
+        // 决定这次写到哪：请求里带的优先，其次插件配置，最后看老的 SaveToMediaFolders 开关
+        private string ResolveSaveMode(string requested)
+        {
+            var m = (requested ?? "").Trim().ToLowerInvariant();
+            if (m == "media" || m == "custom" || m == "metadata") return m;
+            var c = (Cfg.ImageSaveMode ?? "").Trim().ToLowerInvariant();
+            if (c == "media" || c == "custom" || c == "metadata") return c;
+            return Cfg.SaveToMediaFolders ? "media" : "metadata";
+        }
+
+        private string SaveImage(BaseItem item, byte[] jpeg, ImageType type, string saveMode, string saveDir)
+        {
+            var mode = ResolveSaveMode(saveMode);
+            string dir = null;
+            var fileName = ImageFileName(type);
+
+            if (mode == "media")
+            {
+                // 每个条目自己的媒体文件所在目录，写 poster.jpg / fanart.jpg / thumb.jpg
+                try
+                {
+                    var p = item.Path;
+                    if (!string.IsNullOrEmpty(p))
+                    {
+                        var d = Path.GetDirectoryName(p);
+                        if (!string.IsNullOrEmpty(d) && Directory.Exists(d)) dir = d;
+                    }
+                }
+                catch { }
+                if (dir == null)
+                {
+                    _logger.Warn("[FrameCover] 这个条目没有可写的媒体目录（网络条目或路径不可达），改用 Emby 元数据目录");
+                    mode = "metadata";
+                }
+            }
+            else if (mode == "custom")
+            {
+                var c = string.IsNullOrWhiteSpace(saveDir) ? Cfg.CustomImageDir : saveDir;
+                c = (c ?? "").Trim();
+                if (c.Length > 0)
+                {
+                    try
+                    {
+                        Directory.CreateDirectory(c);
+                        dir = c;
+                        // 同一个目录放多条，文件名带上条目 id，免得互相覆盖
+                        fileName = item.InternalId + "-" + fileName;
+                    }
+                    catch (Exception ex) { _logger.Error("[FrameCover] 自定义目录不可写: " + ex.Message); }
+                }
+                if (dir == null)
+                {
+                    _logger.Warn("[FrameCover] 自定义目录无效，改用 Emby 元数据目录");
+                    mode = "metadata";
+                }
+            }
+
+            if (mode == "metadata")
+            {
+                try { dir = item.GetInternalMetadataPath(); } catch { dir = null; }
+                if (string.IsNullOrEmpty(dir))
+                    _logger.Warn("[FrameCover] 拿不到内部元数据目录，改走 Emby 图片接口");
+            }
+
+            if (!string.IsNullOrEmpty(dir))
+            {
+                var saved = WriteAndRegister(item, jpeg, type, dir, fileName);
+                if (!string.IsNullOrEmpty(saved)) return saved;
+            }
+
+            var viaProvider = SaveViaProvider(item, jpeg, type);
+            if (!string.IsNullOrEmpty(viaProvider)) return viaProvider;
+
+            return SaveViaApi(item, jpeg, type);
+        }
+
+        private string WriteAndRegister(BaseItem item, byte[] jpeg, ImageType type, string dir, string fileName)
         {
             try
             {
-                var dir = item.GetInternalMetadataPath();
-                if (string.IsNullOrEmpty(dir))
-                {
-                    _logger.Warn("[FrameCover] 拿不到内部元数据目录，回退到媒体目录保存");
-                    return null;
-                }
                 Directory.CreateDirectory(dir);
-                var file = Path.Combine(dir, ImageFileName(type));
+                var file = Path.Combine(dir, fileName);
                 File.WriteAllBytes(file, jpeg);
-
-                int w = 0, h = 0;
-                FrameGrabber.JpegSize(jpeg, out w, out h);
-                var info = new ItemImageInfo
-                {
-                    Path = file,
-                    Type = type,
-                    DateModified = DateTimeOffset.UtcNow,
-                    Width = w,
-                    Height = h
-                };
-                // deleteExistingImage=false：只把这个类型指向新图，磁盘上原有的图不删
-                // 注意：Emby 后台跑元数据刷新时，会用旧副本把这条记录盖回去（表现为"点了没变化"），
-                // 所以写完要回库里校验，没有就重试几次。
-                for (int attempt = 0; attempt < 3; attempt++)
-                {
-                    var fresh = _libraryManager.GetItemById(item.InternalId) ?? item;
-                    fresh.SetImage(info, 0, false);
-                    fresh.UpdateToRepository(ItemUpdateType.ImageUpdate);
-
-                    System.Threading.Thread.Sleep(attempt == 0 ? 200 : 600);
-                    var check = _libraryManager.GetItemById(item.InternalId);
-                    var got = check?.GetImageInfo(type, 0);
-                    if (got != null && !string.IsNullOrEmpty(got.Path) && File.Exists(got.Path)) return file;
-                    _logger.Warn("[FrameCover] 图片写库后被覆盖，第 " + (attempt + 1) + " 次重试: " + item.Name);
-                }
-                _logger.Warn("[FrameCover] 图片文件已写入但登记没保住: " + file);
+                RegisterImage(item, file, jpeg, type);
                 return file;
             }
             catch (Exception ex)
             {
-                _logger.Error("[FrameCover] 写元数据目录失败: " + ex);
+                _logger.Error("[FrameCover] 写图片文件失败 " + dir + ": " + ex.Message);
                 return null;
             }
         }
 
-        private string SaveImage(BaseItem item, byte[] jpeg, ImageType type)
+        // deleteExistingImage=false：只把这个类型指向新图，磁盘上原有的图不删
+        // Emby 后台跑元数据刷新时会用旧副本把登记盖回去（表现为"点了没变化"），所以写完要回读校验、必要时重试
+        private void RegisterImage(BaseItem item, string file, byte[] jpeg, ImageType type)
         {
-            // 默认路径：只写 Emby 自己的元数据目录，媒体文件夹里的 poster.jpg / fanart.jpg 一个字节都不动。
-            // 想覆盖媒体目录里的图，得去插件配置把 SaveToMediaFolders 打开。
-            if (!Cfg.SaveToMediaFolders)
+            int w = 0, h = 0;
+            FrameGrabber.JpegSize(jpeg, out w, out h);
+            var info = new ItemImageInfo
             {
-                var internalPath = SaveToMetadataFolder(item, jpeg, type);
-                if (!string.IsNullOrEmpty(internalPath)) return internalPath;
-            }
+                Path = file,
+                Type = type,
+                DateModified = DateTimeOffset.UtcNow,
+                Width = w,
+                Height = h
+            };
 
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                var fresh = _libraryManager.GetItemById(item.InternalId) ?? item;
+                fresh.SetImage(info, 0, false);
+                fresh.UpdateToRepository(ItemUpdateType.ImageUpdate);
+
+                System.Threading.Thread.Sleep(attempt == 0 ? 200 : 600);
+                var check = _libraryManager.GetItemById(item.InternalId);
+                var got = check?.GetImageInfo(type, 0);
+                if (got != null && !string.IsNullOrEmpty(got.Path))
+                {
+                    try { if (!got.Path.StartsWith("http", StringComparison.OrdinalIgnoreCase) && File.Exists(got.Path)) return; }
+                    catch { return; }
+                }
+                _logger.Warn("[FrameCover] 图片写库后被覆盖，第 " + (attempt + 1) + " 次重试: " + item.Name);
+            }
+            _logger.Warn("[FrameCover] 图片文件已写入但登记没保住: " + file);
+        }
+
+        private string SaveViaProvider(BaseItem item, byte[] jpeg, ImageType type)
+        {
             try
             {
                 var libOptions = _libraryManager.GetLibraryOptions(item);
@@ -550,8 +624,11 @@ namespace FrameCover
             {
                 _logger.Error("[FrameCover] SaveImage 失败，改走本机上传接口: " + ex);
             }
+            return null;
+        }
 
-            // 兜底：直接打本机图片上传接口（跟网页里手动上传同一套逻辑）
+        private string SaveViaApi(BaseItem item, byte[] jpeg, ImageType type)
+        {
             try
             {
                 var cfg = Cfg;
