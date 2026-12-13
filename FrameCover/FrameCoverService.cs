@@ -609,7 +609,8 @@ namespace FrameCover
 
             if (mode == "media")
             {
-                // 每个条目自己的媒体文件所在目录，写 poster.jpg / fanart.jpg / thumb.jpg
+                // 每个条目自己的媒体文件所在目录，文件名带原视频名：影片名-poster.jpg / -fanart.jpg / -thumb.jpg
+                // 这样同一个目录里放多集、多版本时不会互相覆盖，Emby 也认这种 <原文件名>-poster.jpg 的写法
                 try
                 {
                     var p = item.Path;
@@ -617,6 +618,9 @@ namespace FrameCover
                     {
                         var d = Path.GetDirectoryName(p);
                         if (!string.IsNullOrEmpty(d) && Directory.Exists(d)) dir = d;
+                        var baseName = Path.GetFileNameWithoutExtension(p);
+                        if (!string.IsNullOrWhiteSpace(baseName))
+                            fileName = baseName + "-" + ImageFileName(type);
                     }
                 }
                 catch { }

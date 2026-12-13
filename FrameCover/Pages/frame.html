@@ -104,7 +104,7 @@
                     <button is="emby-button" id="fcCandidates" class="raised" disabled><span>自动出 6 张候选</span></button>
                 </div>
                 <p class="fieldDescription" style="margin:6px 0 0;">
-                    保存位置：<b>Emby 元数据目录</b> 不碰媒体文件夹；<b>媒体目录</b> 会写进视频同目录的 poster.jpg / fanart.jpg / thumb.jpg；<b>自定义目录</b> 文件名带条目 id，多条不会互相覆盖。
+                    保存位置：<b>Emby 元数据目录</b> 不碰媒体文件夹；<b>媒体目录</b> 会写进视频同目录，文件名带原视频名（<code>影片名-poster.jpg</code> / <code>-fanart.jpg</code> / <code>-thumb.jpg</code>），多集多版本不会互相覆盖；<b>自定义目录</b> 文件名带条目 id。
                 </p>
             </div>
 
@@ -133,7 +133,8 @@
                 <h3 class="sectionTitle">3. 三个位置各自锁定，最后统一提交</h3>
                 <p class="fieldDescription" style="margin-top:0;">
                     主图 / 背景图 / 缩略图各做各的：在「写入为」里选一个位置，截帧（可拖框）就把这个位置锁住，另外两个不受影响。
-                    灰框 = 还没锁，绿框 = 当前正在做的位置。三个都满意了再点最后一个按钮一次性写入。
+                    灰框 = 还没锁，绿框 = 当前正在做的位置。预览框会按图片真实比例显示：选了「原图」就是横向画面，选了 2:3 裁切就是竖图。
+                    三个都满意了再点最后一个按钮一次性写入。
                 </p>
                 <div class="fc-slots" style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;">
                     <div class="fc-slot" data-type="Primary" style="cursor:pointer;">

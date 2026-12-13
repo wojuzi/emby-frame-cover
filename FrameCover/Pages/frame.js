@@ -320,17 +320,29 @@ define([], function () {
                 var frame = s.querySelector('.fc-slot-frame');
                 var statusEl = s.querySelector('.fc-slot-status');
                 var st = slots[t];
+                var baseRatio = (t === 'Primary') ? 2 / 3 : 16 / 9;
 
                 if (frame) frame.style.borderColor = (t === active) ? '#4caf50' : 'transparent';
 
                 if (st && st.b64) {
-                    if (img) { img.src = 'data:image/jpeg;base64,' + st.b64; img.style.display = 'block'; }
+                    if (frame) frame.style.aspectRatio = (st.w > 0 && st.h > 0) ? String(st.w / st.h) : String(baseRatio);
+                    if (img) {
+                        // 图的比例和 Emby 那个位置的比例差得多时，改成完整显示，避免看着像"没出图"
+                        img.style.objectFit = (st.w > 0 && st.h > 0 && Math.abs(st.w / st.h - baseRatio) > 0.08) ? 'contain' : 'cover';
+                        img.src = 'data:image/jpeg;base64,' + st.b64;
+                        img.style.display = 'block';
+                    }
                     if (statusEl) {
                         statusEl.textContent = '已锁定 · ' + fmt(st.seconds) + ' · ' + st.w + '×' + st.h + (st.rect ? ' · 拖框' : '');
                         statusEl.style.color = '#9ccc65';
                     }
                 } else {
-                    if (img) { img.style.display = 'none'; img.removeAttribute('src'); }
+                    if (frame) frame.style.aspectRatio = String(baseRatio);
+                    if (img) {
+                        img.style.objectFit = 'cover';
+                        img.style.display = 'none';
+                        img.removeAttribute('src');
+                    }
                     if (statusEl) { statusEl.textContent = '未确认'; statusEl.style.color = '#9a9a9a'; }
                 }
             });
@@ -857,6 +869,10 @@ define([], function () {
                 status(fmtSlotHint(t));
             });
             var btn = s.querySelector('.fc-slot-clear');
+            var im = s.querySelector('img');
+            if (im) im.addEventListener('error', function () {
+                status(slotName(t) + ' 的预览图没能显示出来（不影响写入），状态行里的秒数和尺寸才是实际结果', true);
+            });
             if (btn) {
                 btn.addEventListener('click', function (e) {
                     e.stopPropagation();
