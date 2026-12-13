@@ -70,6 +70,29 @@ namespace FrameCover
         public string SaveDir { get; set; }      // SaveMode=custom 时的目录
     }
 
+    public class FrameApplyImage
+    {
+        public string ImageType { get; set; }
+        public double Seconds { get; set; }
+        public int Width { get; set; }
+        public int Quality { get; set; }
+        public string Crop { get; set; }
+        public double RectX { get; set; }
+        public double RectY { get; set; }
+        public double RectW { get; set; }
+        public double RectH { get; set; }
+    }
+
+    // 一次性把 poster / fanart / thumb 各自那一帧写进去，每张可以有自己的时间点和裁切矩形
+    [Route("/FrameCover/ApplyAll", "POST")]
+    public class FrameApplyAllRequest
+    {
+        public long ItemId { get; set; }
+        public string SaveMode { get; set; }
+        public string SaveDir { get; set; }
+        public List<FrameApplyImage> Images { get; set; }
+    }
+
     public class FrameCoverService : IService
     {
         private readonly ILibraryManager _libraryManager;
@@ -454,6 +477,97 @@ namespace FrameCover
                 seconds = request.Seconds,
                 imageType = type.ToString(),
                 saveMode = ResolveSaveMode(request.SaveMode)
+            };
+        }
+
+        // 三个位置各自锁定后一次性写入：每张用自己的时间点 + 自己的裁切矩形
+        public object Post(FrameApplyAllRequest request)
+        {
+            var item = _libraryManager.GetItemById(request.ItemId);
+            if (item == null) return new { success = false, message = "条目不存在" };
+            if (request.Images == null || request.Images.Count == 0)
+                return new { success = false, message = "没有要写入的图片" };
+
+            var cfg = Cfg;
+            var src = SourceResolver.Resolve(item);
+            if (string.IsNullOrEmpty(src.Input))
+                return new { success = false, message = src.Note ?? "没能解析出视频地址" };
+
+            var results = new List<object>();
+            var okCount = 0;
+            var fails = new List<string>();
+
+            foreach (var img in request.Images)
+            {
+                bool typeOk;
+                var type = ParseImageType(img.ImageType, out typeOk);
+                if (!typeOk)
+                {
+                    results.Add(new { imageType = img.ImageType, success = false, message = "图片类型不合法" });
+                    fails.Add(ImageTypeName(ImageType.Primary) + "：类型不合法");
+                    continue;
+                }
+
+                int width = img.Width > 0 ? img.Width : cfg.DefaultWidth;
+                int quality = img.Quality > 0 ? img.Quality : cfg.JpegQuality;
+
+                try
+                {
+                    var cropFilter = FrameGrabber.CropFilter(img.Crop, img.RectX, img.RectY, img.RectW, img.RectH);
+                    string log;
+                    var jpeg = Grabber().Capture(src, img.Seconds, width, quality, cfg.TimeoutSeconds,
+                        ProxyUrl(item), cropFilter, out log);
+
+                    if (jpeg == null || jpeg.Length == 0)
+                    {
+                        _logger.Error("[FrameCover] 批量写入抽帧失败 " + type + " / " + item.Name + ": " + log);
+                        results.Add(new { imageType = type.ToString(), success = false, message = "抽帧失败：" + log });
+                        fails.Add(ImageTypeName(type) + "：抽帧失败");
+                        continue;
+                    }
+
+                    var savedPath = SaveImage(item, jpeg, type, request.SaveMode, request.SaveDir);
+                    if (string.IsNullOrEmpty(savedPath))
+                    {
+                        results.Add(new { imageType = type.ToString(), success = false, message = "帧已截出，但写入图片失败" });
+                        fails.Add(ImageTypeName(type) + "：写入失败");
+                        continue;
+                    }
+
+                    int w = 0, h = 0;
+                    FrameGrabber.JpegSize(jpeg, out w, out h);
+                    okCount++;
+                    results.Add(new
+                    {
+                        imageType = type.ToString(),
+                        success = true,
+                        path = savedPath,
+                        width = w,
+                        height = h,
+                        seconds = img.Seconds
+                    });
+                }
+                catch (Exception ex)
+                {
+                    _logger.Error("[FrameCover] 批量写入异常 " + type + ": " + ex);
+                    results.Add(new { imageType = type.ToString(), success = false, message = ex.Message });
+                    fails.Add(ImageTypeName(type) + "：" + ex.Message);
+                }
+            }
+
+            try { Cache.Clear(); } catch { }
+
+            var msg = okCount > 0
+                ? "已写入 " + okCount + " 张" + (fails.Count > 0 ? "；失败 " + fails.Count + " 张（" + string.Join("、", fails) + "）" : "")
+                : "都没写成功：" + string.Join("、", fails);
+
+            return new
+            {
+                success = okCount > 0,
+                message = msg,
+                okCount = okCount,
+                saveMode = ResolveSaveMode(request.SaveMode),
+                data = results
             };
         }
 

@@ -193,6 +193,9 @@ define([], function () {
             var candSpan = $('fcCandidates').querySelector('span');
             if (candSpan) candSpan.textContent = '自动出 6 张候选';
             clearPreview();
+            $('fcCropWrap').style.display = 'none';
+            cropSrcB64 = null; rectNorm = null;
+            cropCtx = { type: null, sec: null };
             resetVideo();
 
             ApiClient.getJSON(ApiClient.getUrl('FrameCover/Info', { ItemId: it.id, Probe: true })).then(function (r) {
@@ -270,41 +273,85 @@ define([], function () {
 
         // ---------------- 截图 ----------------
 
+        // 三个位置各自独立：自己的时间点、自己的裁切矩形、自己确认过的图
+        var slots = {};
+
         function slotEls() {
             return Array.prototype.slice.call(view.querySelectorAll('.fc-slot'));
         }
 
-        function highlightSlot() {
-            var t = $('fcType').value;
-            slotEls().forEach(function (s) {
-                var frame = s.querySelector('.fc-slot-frame');
-                if (!frame) return;
-                frame.style.borderColor = s.getAttribute('data-type') === t ? '#4caf50' : 'transparent';
-            });
+        function slotState(t) {
+            if (!slots[t]) slots[t] = { seconds: null, b64: null, rect: null, w: 0, h: 0 };
+            return slots[t];
         }
+
+        function activeType() { return $('fcType').value; }
+
+        function confirmedCount() {
+            var n = 0;
+            ['Primary', 'Backdrop', 'Thumb'].forEach(function (t) {
+                if (slots[t] && slots[t].b64) n++;
+            });
+            return n;
+        }
+
+        function resetSlots() {
+            slots = {};
+            renderSlots();
+        }
+
+        function commitSlot(t, sec, b64, w, h, rect) {
+            var st = slotState(t);
+            st.seconds = sec;
+            st.b64 = b64;
+            st.w = w;
+            st.h = h;
+            st.rect = rect || null;
+            var m = $('fcCrop').value || '';
+            st.crop = (m === 'rect') ? '' : m;   // 记住这个位置当时选的裁切方式
+            renderSlots();
+        }
+
+        function renderSlots() {
+            var active = activeType();
+            slotEls().forEach(function (s) {
+                var t = s.getAttribute('data-type');
+                var img = s.querySelector('img');
+                var frame = s.querySelector('.fc-slot-frame');
+                var statusEl = s.querySelector('.fc-slot-status');
+                var st = slots[t];
+
+                if (frame) frame.style.borderColor = (t === active) ? '#4caf50' : 'transparent';
+
+                if (st && st.b64) {
+                    if (img) { img.src = 'data:image/jpeg;base64,' + st.b64; img.style.display = 'block'; }
+                    if (statusEl) {
+                        statusEl.textContent = '已锁定 · ' + fmt(st.seconds) + ' · ' + st.w + '×' + st.h + (st.rect ? ' · 拖框' : '');
+                        statusEl.style.color = '#9ccc65';
+                    }
+                } else {
+                    if (img) { img.style.display = 'none'; img.removeAttribute('src'); }
+                    if (statusEl) { statusEl.textContent = '未确认'; statusEl.style.color = '#9a9a9a'; }
+                }
+            });
+
+            var ph = $('fcPlaceholder');
+            if (ph) ph.style.display = confirmedCount() ? 'none' : '';
+
+            var n = confirmedCount();
+            var apply = $('fcApply');
+            apply.disabled = n === 0;
+            var sp = apply.querySelector('span');
+            if (sp) sp.textContent = n ? ('应用全部（' + n + ' 张）') : '应用全部';
+        }
+
+        function highlightSlot() { renderSlots(); }
 
         function clearPreview() {
-            slotEls().forEach(function (s) {
-                var img = s.querySelector('img');
-                if (img) { img.style.display = 'none'; img.removeAttribute('src'); }
-            });
-            var ph = $('fcPlaceholder');
-            if (ph) ph.style.display = '';
+            resetSlots();
         }
 
-        // 一次把三种位置的落地效果都画出来，各自按真实比例裁切显示
-        function showPreview(base64) {
-            var src = 'data:image/jpeg;base64,' + base64;
-            slotEls().forEach(function (s) {
-                var img = s.querySelector('img');
-                if (!img) return;
-                img.src = src;
-                img.style.display = 'block';
-            });
-            var ph = $('fcPlaceholder');
-            if (ph) ph.style.display = 'none';
-            highlightSlot();
-        }
+        function showPreview() { renderSlots(); }
 
         function baseCapturePayload(sec) {
             return {
@@ -315,37 +362,29 @@ define([], function () {
             };
         }
 
-        function withRect(p) {
-            if (!activeRect) return p;
-            p.Crop = 'rect';
-            p.RectX = activeRect.x; p.RectY = activeRect.y;
-            p.RectW = activeRect.w; p.RectH = activeRect.h;
-            return p;
-        }
-
-        // 截取当前帧 / 应用 共用：自定义区域模式且已确认过框，就带上矩形
+        // 截取当前帧用；应用走 ApplyAll，不需要在这里拼裁切
         function capturePayload(sec) {
             var p = baseCapturePayload(sec);
             var mode = $('fcCrop').value || '';
-            if (mode === 'rect') return withRect(p);
-            p.Crop = mode;
+            if (mode !== 'rect') p.Crop = mode;
             return p;
         }
 
         // ---------------- 手动框选裁切 ----------------
 
-        var cropSrcB64 = null;   // 整幅画面（用于拖框）
-        var rectNorm = null;     // 当前框的归一化矩形
-        var activeRect = null;   // 已确认的裁切矩形，应用时带上
+        var cropSrcB64 = null;            // 整幅画面（用于拖框）
+        var rectNorm = null;              // 当前框的归一化矩形
+        var cropCtx = { type: null, sec: null };   // 这次框选是给哪个位置、哪个时间点的
 
         function ratioForType() {
-            return $('fcType').value === 'Primary' ? 2 / 3 : 16 / 9;
+            var t = cropCtx.type || activeType();
+            return t === 'Primary' ? 2 / 3 : 16 / 9;
         }
 
-        function openCropEditor(b64) {
+        function openCropEditor(b64, type, sec) {
             cropSrcB64 = b64;
             rectNorm = null;
-            activeRect = null;
+            cropCtx = { type: type || activeType(), sec: sec };
             var wrap = $('fcCropWrap');
             if (!wrap) return;
             wrap.style.display = '';
@@ -430,7 +469,10 @@ define([], function () {
         function doCropConfirm() {
             if (!current || !current.id) { status('先选视频', true); return; }
             if (!rectNorm) { status('先拖一下绿框', true); return; }
-            var sec = lastSeconds >= 0 ? lastSeconds : currentSeconds();
+            var t = cropCtx.type || activeType();
+            var sec = cropCtx.sec;
+            if (sec === null || !isFinite(sec)) sec = currentSeconds();
+
             var p = baseCapturePayload(sec);
             p.Crop = 'rect';
             p.RectX = rectNorm.x; p.RectY = rectNorm.y; p.RectW = rectNorm.w; p.RectH = rectNorm.h;
@@ -446,27 +488,32 @@ define([], function () {
             }).then(function (r) {
                 $('fcCropApply').disabled = false;
                 if (!r || !r.success) { status((r && r.message) || '裁切失败', true); return; }
-                activeRect = { x: p.RectX, y: p.RectY, w: p.RectW, h: p.RectH };
-                showPreview(r.image);
-                $('fcApply').disabled = false;
-                status('已按框裁切（' + r.width + '×' + r.height + '，' + Math.round(r.bytes / 1024) + 'KB）');
+                // 只锁当前这个位置，另外两个不动
+                commitSlot(t, sec, r.image, r.width, r.height, { x: p.RectX, y: p.RectY, w: p.RectW, h: p.RectH });
+                $('fcCropWrap').style.display = 'none';
+                status(slotName(t) + ' 已锁定：' + fmt(sec) + '，' + r.width + '×' + r.height +
+                    '（' + Math.round(r.bytes / 1024) + 'KB）。想改就再截一次，不影响其它两个位置');
             }).catch(function (e) {
                 $('fcCropApply').disabled = false;
                 status('裁切请求失败：' + e, true);
             });
         }
 
+        function slotName(t) {
+            return t === 'Backdrop' ? '背景图' : (t === 'Thumb' ? '缩略图' : '主图');
+        }
+
         function doCapture() {
             if (!current || !current.id) { status('先在列表里选一个视频', true); return; }
             var sec = currentSeconds();
             var mode = $('fcCrop').value || '';
-            status('服务端抽帧中…（网络源可能要几秒）');
-            $('fcCapture').disabled = true; $('fcCandidates').disabled = true; $('fcApply').disabled = true;
+            var t = activeType();
+            status(slotName(t) + '：服务端抽帧中…（网络源可能要几秒）');
+            $('fcCapture').disabled = true; $('fcCandidates').disabled = true;
 
             // 自定义区域模式先拿整幅画面，交给后面的拖框步骤
             var payload = baseCapturePayload(sec);
-            if (mode === 'rect') { activeRect = null; payload.Crop = ''; }
-            else payload.Crop = mode;
+            payload.Crop = (mode === 'rect') ? '' : mode;
 
             ApiClient.ajax({
                 type: 'POST',
@@ -480,14 +527,15 @@ define([], function () {
                 if (!r || !r.success) { status((r && r.message) || '抽帧失败', true); return; }
                 lastSeconds = sec;
                 if (mode === 'rect') {
-                    openCropEditor(r.image);
-                    status('已取到 ' + fmt(sec) + ' 的整幅画面（' + r.width + '×' + r.height + '），拖动绿框选位置后点「确认裁切」');
+                    openCropEditor(r.image, t, sec);
+                    status('已取到 ' + slotName(t) + ' 用的整幅画面（' + r.width + '×' + r.height + '），拖动绿框后点「确认裁切」');
                     return;
                 }
                 $('fcCropWrap').style.display = 'none';
-                showPreview(r.image);
-                $('fcApply').disabled = false;
-                status('已截取 ' + fmt(sec) + ' 的画面（' + r.width + '×' + r.height + '，' + Math.round(r.bytes / 1024) + 'KB，' + r.kindText + '）');
+                // 只更新当前选中的这个位置
+                commitSlot(t, sec, r.image, r.width, r.height, null);
+                status(slotName(t) + ' 已锁定：' + fmt(sec) + '（' + r.width + '×' + r.height +
+                    '，' + Math.round(r.bytes / 1024) + 'KB，' + r.kindText + '）');
             }).catch(function (e) {
                 $('fcCapture').disabled = false;
                 status('抽帧请求失败：' + e, true);
@@ -591,17 +639,16 @@ define([], function () {
                     seekTo(sec);
                     lastSeconds = sec;
                     highlightCandidate(card);
+                    var t = activeType();
                     if ($('fcCrop').value === 'rect') {
-                        // 自定义区域模式：候选帧只用来挑时间点，选中后再拖框
-                        activeRect = null;
-                        $('fcApply').disabled = true;
-                        openCropEditor(r.image);
-                        status('已选中 ' + fmt(sec) + '，拖动绿框选位置后点「确认裁切」');
+                        // 自定义区域模式：候选帧只用来挑时间点，选中后再拖框，只影响当前这个位置
+                        openCropEditor(r.image, t, sec);
+                        status('已选中 ' + fmt(sec) + '，拖动绿框后点「确认裁切」锁定' + slotName(t));
                         return;
                     }
-                    showPreview(r.image);
-                    $('fcApply').disabled = false;
-                    status('已选中 ' + fmt(sec) + ' 的画面；点「应用为封面」会按原画重新抽这一帧写入');
+                    // 候选图是 480 宽的缩略图，只用来占位，真正写入时按这个时间点重抽
+                    commitSlot(t, sec, r.image, r.width || 480, r.height || 0, null);
+                    status(slotName(t) + ' 已锁定 ' + fmt(sec) + '；应用时会按原画重抽这一帧');
                 });
             } else {
                 var bad = document.createElement('div');
@@ -620,17 +667,41 @@ define([], function () {
             card.style.borderColor = '#4caf50';
         }
         function doApply() {
-            if (!current || lastSeconds < 0) { status('先截一帧', true); return; }
-            var payload = capturePayload(lastSeconds);
-            payload.ImageType = $('fcType').value;
-            payload.SaveMode = $('fcSave').value || 'metadata';
-            payload.SaveDir = ($('fcSaveDir').value || '').trim();
-            status('抽帧并写入中…');
+            if (!current) { status('先在列表里选一个视频', true); return; }
+            var n = confirmedCount();
+            if (!n) { status('三个位置都还没锁定画面', true); return; }
+
+            var images = [];
+            ['Primary', 'Backdrop', 'Thumb'].forEach(function (t) {
+                var st = slots[t];
+                if (!st || !st.b64) return;
+                var img = {
+                    ImageType: t,
+                    Seconds: st.seconds,
+                    Width: parseInt($('fcWidth').value, 10) || 0,
+                    Quality: 0,
+                    Crop: st.rect ? 'rect' : (st.crop || '')
+                };
+                if (st.rect) {
+                    img.RectX = st.rect.x; img.RectY = st.rect.y;
+                    img.RectW = st.rect.w; img.RectH = st.rect.h;
+                }
+                images.push(img);
+            });
+
+            var payload = {
+                ItemId: parseInt(current.id, 10),
+                SaveMode: $('fcSave').value || 'metadata',
+                SaveDir: ($('fcSaveDir').value || '').trim(),
+                Images: images
+            };
+
+            status('统一写入 ' + images.length + ' 张图…');
             $('fcApply').disabled = true; $('fcCapture').disabled = true;
 
             ApiClient.ajax({
                 type: 'POST',
-                url: ApiClient.getUrl('FrameCover/Apply'),
+                url: ApiClient.getUrl('FrameCover/ApplyAll'),
                 data: JSON.stringify(payload),
                 contentType: 'application/json',
                 dataType: 'json'
@@ -639,7 +710,10 @@ define([], function () {
                 if (!r || !r.success) { status((r && r.message) || '写入失败', true); return; }
                 status(r.message);
                 toast(r.message);
-                refreshRowImage(current.id, r.imageType);
+                if (r.imageType) refreshRowImage(current.id, r.imageType);
+                else refreshRowImage(current.id, 'Primary');
+                // 写完清空锁定状态，避免误以为还是待提交
+                resetSlots();
             }).catch(function (e) {
                 $('fcApply').disabled = false; $('fcCapture').disabled = false;
                 status('写入请求失败：' + e, true);
@@ -744,14 +818,17 @@ define([], function () {
         });
 
         $('fcType').addEventListener('change', function () {
+            // 只切换「现在在给哪个位置做图」，已锁定的另外两个位置一律不动
             highlightSlot();
-            // 框的比例跟着写入类型走，改了就重新排框，之前确认过的裁切作废
-            if ($('fcCrop').value === 'rect' && $('fcCropWrap').style.display !== 'none' && cropSrcB64) {
-                activeRect = null;
-                $('fcApply').disabled = true;
-                layoutCropBox();
-                status('写入位置变了，框的比例也跟着变，请重新拖框并确认裁切');
+            var t = activeType();
+            if ($('fcCropWrap').style.display !== 'none' && cropCtx.type && cropCtx.type !== t) {
+                // 正在编辑另一个位置的框：收起来，避免误以为框还绑定在新位置
+                $('fcCropWrap').style.display = 'none';
             }
+            var st = slots[t];
+            status(st && st.b64
+                ? (slotName(t) + ' 已锁定 ' + fmt(st.seconds) + '，要换就重新截一次')
+                : ('现在给' + slotName(t) + '选画面'));
         });
         $('fcSave').addEventListener('change', function () {
             $('fcSaveDirWrap').style.display = this.value === 'custom' ? '' : 'none';
@@ -760,14 +837,42 @@ define([], function () {
             var wrap = $('fcCropWrap');
             if (this.value === 'rect') {
                 if (cropSrcB64) { wrap.style.display = ''; layoutCropBox(); }
-                if (lastSeconds >= 0) status('点「截取当前帧」拿整幅画面，再拖框选位置');
+                status('点「截取当前帧」拿整幅画面，再拖框选位置');
             } else {
                 wrap.style.display = 'none';
-                activeRect = null;
-                if (lastSeconds >= 0) status('裁切方式变了，重新点一次「截取当前帧」看新效果');
+                cropCtx = { type: null, sec: null };
+                status('裁切方式变了，重新点一次「截取当前帧」看新效果');
             }
         });
         bindCropDrag();
+        // 点某个位置的图 / 名字，就把「写入为」切到那个位置
+        slotEls().forEach(function (s) {
+            var t = s.getAttribute('data-type');
+            s.addEventListener('click', function (e) {
+                if (e.target && e.target.classList && e.target.classList.contains('fc-slot-clear')) return;
+                $('fcType').value = t;
+                highlightSlot();
+                var st = slots[t];
+                if (!st || !st.b64) $('fcCropWrap').style.display = 'none';
+                status(fmtSlotHint(t));
+            });
+            var btn = s.querySelector('.fc-slot-clear');
+            if (btn) {
+                btn.addEventListener('click', function (e) {
+                    e.stopPropagation();
+                    slots[t] = { seconds: null, b64: null, rect: null, w: 0, h: 0 };
+                    if (cropCtx.type === t) $('fcCropWrap').style.display = 'none';
+                    renderSlots();
+                    status(slotName(t) + ' 已清空，重新截一次即可');
+                });
+            }
+        });
+
+        function fmtSlotHint(t) {
+            var st = slots[t];
+            if (st && st.b64) return slotName(t) + ' 已锁定 ' + fmt(st.seconds) + '；要换就重新截一次，不影响其它位置';
+            return '现在给' + slotName(t) + '选画面：拖进度条 / 填秒数，再点「截取当前帧」';
+        }
         $('fcCropApply').addEventListener('click', doCropConfirm);
         $('fcCapture').addEventListener('click', doCapture);
         $('fcCandidates').addEventListener('click', doCandidates);
