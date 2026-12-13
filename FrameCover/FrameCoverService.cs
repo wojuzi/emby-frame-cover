@@ -190,6 +190,9 @@ namespace FrameCover
                 return entry.All;
 
             var all = new List<ItemDto>();
+            // 单库模式逐条校验封面文件是否真在磁盘上；全库模式只按数据库登记判断，
+            // 否则上万个条目挨个摸网络盘会把请求拖死
+            var deepVerify = libraryId > 0;
             try
             {
                 var q = new InternalItemsQuery
@@ -206,7 +209,9 @@ namespace FrameCover
                 {
                     if (it == null) continue;
                     var path = it.Path ?? "";
-                    var state = ImageStateOf(it);
+                    var state = deepVerify
+                        ? ImageStateOf(it)
+                        : (it.HasImage(ImageType.Primary, 0) ? "ok" : "missing");
                     all.Add(new ItemDto
                     {
                         Id = it.InternalId,
@@ -229,10 +234,9 @@ namespace FrameCover
 
         public object Get(GetFrameItems request)
         {
-            if (request.LibraryId <= 0)
-                return new { success = false, message = "先选一个媒体库", total = 0, start = 0, data = new object[0] };
-
-            var all = LoadItems(request.LibraryId);
+            // LibraryId <= 0 = 全库扫描，不按媒体库过滤
+            var libId = request.LibraryId > 0 ? request.LibraryId : 0;
+            var all = LoadItems(libId);
             IEnumerable<ItemDto> seq = all;
             if (request.OnlyStrm) seq = seq.Where(x => x.IsStrm);
             // 只看无封面：没有登记的，加上登记了但文件已经不在的（DB 里挂空的那种）
@@ -422,6 +426,9 @@ namespace FrameCover
             var savedPath = SaveImage(item, jpeg, type);
             if (string.IsNullOrEmpty(savedPath))
                 return new { success = false, message = "帧已截出，但写入图片失败（看看 Emby 日志 ImageSaver 相关报错）" };
+
+            // 补图下一个条目时列表不能还挂着上一条：直接失效列表缓存（单库和全库都清）
+            try { Cache.Clear(); } catch { }
 
             int w = 0, h = 0;
             FrameGrabber.JpegSize(jpeg, out w, out h);
